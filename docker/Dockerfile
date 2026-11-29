@@ -23,3 +23,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen
 
 COPY . .
+
+ARG GORK_RELEASE_TAG
+RUN printf '%s\n' "$GORK_RELEASE_TAG" > .gork-release-tag

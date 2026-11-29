@@ -38,6 +38,7 @@ commands and moderation use separate dispatch paths.
 | --- | --- |
 | `!help` | Show the catalog and supported parameters |
 | `!status` / `!model` | Check readiness and the resolved conversation model |
+| `!version` | Show the running Gork build's release tag and its GitHub link |
 | `!resume` | Summarize recent saved messages; repeated requests have a two-hour cooldown |
 | `!search <query>` | Search online and return a summary |
 | `!audio <request>` | Request a spoken response through OpenRouter |

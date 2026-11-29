@@ -36,4 +36,6 @@ Adicione a nova versão no topo de `CHANGELOG.md`, com a data de lançamento em 
 
 Se o GitHub registrar a tag sem iniciar o workflow, publique em `main` um commit com a mensagem exata `CI: publish vMAJOR.MINOR.PATCH`. Use `git commit --allow-empty -m "CI: publish vMAJOR.MINOR.PATCH"` se não houver alterações a registrar. O workflow testa e empacota o código da tag existente.
 
+No WhatsApp, envie `!version` para ver a tag gravada na imagem da API em execução e abrir a versão correspondente no GitHub. Builds locais sem `GORK_RELEASE_TAG` informam que estão sem tag de versão.
+
 O Gork lê o `CHANGELOG.md` que acompanha a imagem por meio de `consult_gork_knowledge` com `topic=releases`. A consulta também informa `project_version` de `pyproject.toml`. Versões antigas podem ser consultadas pelas notas preservadas no arquivo.

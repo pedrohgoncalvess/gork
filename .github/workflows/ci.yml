@@ -124,7 +124,9 @@ jobs:
             --label "org.opencontainers.image.revision=$revision"
             --label "org.opencontainers.image.version=${RELEASE_TAG#v}"
           )
-          docker build --file docker/Dockerfile --tag "$repository:$RELEASE_TAG" "${labels[@]}" .
+          docker build --file docker/Dockerfile --tag "$repository:$RELEASE_TAG" \
+            --build-arg "GORK_RELEASE_TAG=$RELEASE_TAG" "${labels[@]}" .
+          test "$(docker run --rm "$repository:$RELEASE_TAG" cat /app/.gork-release-tag)" = "$RELEASE_TAG"
           docker build --tag "$repository-waha:$RELEASE_TAG" "${labels[@]}" docker/waha
       - name: Publish the API and WAHA images
         env:
