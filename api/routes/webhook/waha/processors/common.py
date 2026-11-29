@@ -26,6 +26,7 @@ from api.routes.webhook.waha.handles import (
     handle_sticker_command,
     handle_transcribe_command,
     handle_twitter_command,
+    handle_version_command,
     handle_video_command,
     handle_youtube_command,
     get_explicit_command_feature,
@@ -107,6 +108,10 @@ async def process_explicit_commands(
 
     if "!help" in lw_conversation:
         await handle_help_command(remote_id, message_id)
+        return
+
+    if re.search(r"(?<!\S)!version(?=\s|$)", lw_conversation):
+        await handle_version_command(remote_id, message_id)
         return
 
     if "!model" in lw_conversation:

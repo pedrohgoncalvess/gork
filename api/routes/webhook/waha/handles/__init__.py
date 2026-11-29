@@ -31,4 +31,5 @@ from api.routes.webhook.waha.handles.utility import (
     handle_help_command,
     handle_model_command,
     handle_resume_command,
+    handle_version_command,
 )

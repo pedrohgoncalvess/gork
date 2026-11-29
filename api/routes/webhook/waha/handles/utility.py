@@ -1,6 +1,7 @@
 import calendar
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -257,6 +258,22 @@ async def token_consumption(
 
 
 # ── Handles ──────────────────────────────────────────────────────────────────
+
+RELEASE_TAG_FILE = Path(__file__).resolve().parents[5] / ".gork-release-tag"
+
+
+async def handle_version_command(remote_id: str, message_id: str):
+    try:
+        tag = RELEASE_TAG_FILE.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        tag = ""
+
+    if tag:
+        message = f"Gork {tag}\nhttps://github.com/pedrohgoncalvess/gork/tree/{tag}"
+    else:
+        message = "Este build do Gork está sem tag de versão."
+    await send_message(remote_id, message, message_id)
+
 
 async def handle_help_command(remote_id: str, message_id: str):
     voices = await available_voices()
