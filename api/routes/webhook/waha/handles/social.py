@@ -79,14 +79,14 @@ async def download_twitter_card(url: str) -> TwitterCardDownloadResult:
             if media.get("type") in {"video", "animated_gif"}
         ), None)
 
-    async def optional_image(image_url: str | None) -> bytes | None:
+    async def optional_image(image_url: str | None, *, original_size: bool = True) -> bytes | None:
         if not image_url:
             return None
-        image_bytes, _ = await _download_twitter_photo(image_url)
+        image_bytes, _ = await _download_twitter_photo(image_url, original_size=original_size)
         return image_bytes
 
     result.avatar_bytes, result.photo_bytes = await asyncio.gather(
-        optional_image(avatar_url), optional_image(photo_url),
+        optional_image(avatar_url, original_size=False), optional_image(photo_url),
     )
     if not result.text and not result.photo_bytes:
         result.error = "Não foi possível obter o texto ou a imagem do tweet."
@@ -290,12 +290,13 @@ def _find_twitter_photo_url(status: dict | None) -> str | None:
     return None
 
 
-async def _download_twitter_photo(url: str) -> tuple[bytes | None, str | None]:
-    separator = "&" if "?" in url else "?"
-    original_url = f"{url}{separator}name=orig"
+async def _download_twitter_photo(url: str, *, original_size: bool = True) -> tuple[bytes | None, str | None]:
+    if original_size:
+        separator = "&" if "?" in url else "?"
+        url = f"{url}{separator}name=orig"
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
-            response = await client.get(original_url)
+            response = await client.get(url)
             response.raise_for_status()
         image_bytes = response.content
         with Image.open(BytesIO(image_bytes)) as image:

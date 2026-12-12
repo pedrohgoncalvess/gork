@@ -4,6 +4,7 @@ from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from PIL import Image, ImageDraw
 
 from api.routes.webhook.waha.handles.image import handle_sticker_command
@@ -36,6 +37,7 @@ class TweetRenderingTests(unittest.TestCase):
             self.assertEqual(image.size, (512, 512))
             self.assertEqual(image.convert("RGBA").getpixel((0, 0))[3], 0)
             self.assertTrue(any(b > 200 and r < 50 for r, g, b, a in image.convert("RGBA").getdata()))
+            self.assertTrue(any(r > 200 and b < 50 for r, g, b, a in image.convert("RGBA").getdata()))
         self.assertLessEqual(len(payload), 100 * 1024)
 
     def test_long_text_and_unbroken_url_fit_and_end_with_ellipsis(self):
@@ -84,17 +86,32 @@ class TweetCardDownloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.author_handle, "maria")
 
     async def test_fetches_photo_and_avatar_without_downloading_video(self):
-        status = {"text": "texto", "user": {"profile_image_url_https": "https://pbs.twimg.com/avatar.jpg"},
-                  "extended_entities": {"media": [{"type": "video", "media_url_https": "https://pbs.twimg.com/preview.jpg"}]}}
+        avatar_url = "https://pbs.twimg.com/profile_images/123/avatar_normal.jpg"
+        preview_url = "https://pbs.twimg.com/media/preview.jpg"
+        status = {
+            "text": "texto",
+            "user": {"profile_image_url_https": avatar_url},
+            "extended_entities": {"media": [{"type": "video", "media_url_https": preview_url}]},
+        }
+        avatar, preview = image_bytes((48, 48), "red"), image_bytes()
+
+        def respond(request):
+            if str(request.url) == avatar_url:
+                return httpx.Response(200, content=avatar)
+            if str(request.url) == preview_url + "?name=orig":
+                return httpx.Response(200, content=preview)
+            return httpx.Response(404)
+
+        async_client = httpx.AsyncClient
         with (
             patch("api.routes.webhook.waha.handles.social._fetch_twitter_status", new=AsyncMock(return_value=status)),
-            patch("api.routes.webhook.waha.handles.social._download_twitter_photo", new=AsyncMock(return_value=(b"image", None))) as download,
+            patch("api.routes.webhook.waha.handles.social.httpx.AsyncClient",
+                  side_effect=lambda **kwargs: async_client(transport=httpx.MockTransport(respond), **kwargs)),
             patch("api.routes.webhook.waha.handles.social._download_twitter_video", new=AsyncMock()) as video,
         ):
             result = await download_twitter_card(URL)
-        self.assertEqual(download.await_count, 2)
-        self.assertEqual(result.avatar_bytes, b"image")
-        self.assertEqual(result.photo_bytes, b"image")
+        self.assertEqual(result.avatar_bytes, avatar)
+        self.assertEqual(result.photo_bytes, preview)
         video.assert_not_awaited()
 
     async def test_optional_image_failure_keeps_text(self):
