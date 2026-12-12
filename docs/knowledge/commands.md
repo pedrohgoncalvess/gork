@@ -87,7 +87,8 @@ usar a ação generate_sticker para uma cena nova com legenda.
 | `:fill true` | Preenche recortando excedente; centro é o padrão. |
 | `:direction top` | Preserva região: top, bottom, left, right, top-left, top-right, bottom-left ou bottom-right. |
 | `:url=<link>` | Usa mídia do X/Twitter ou vídeo ou Short do YouTube. Também aceita o link diretamente no comando ou em mensagem citada. |
-| `:text t` | Usa texto do post como legenda. |
+| `:text=f` | Ignora a legenda da mídia enviada ou citada no WhatsApp. Também aceita `false`, `n`, `no` e `0`. Você pode escrever uma nova legenda na resposta. |
+| `:text=t` | Usa o texto do post do X/Twitter como legenda. A mídia do WhatsApp já inclui a legenda por padrão. |
 | `:tweet <url-X>` | Renderiza cartão com autor/avatar/texto e primeira prévia de mídia, quando disponível. |
 | `:effect rotation` | Anima/aplica efeito. |
 | `:audio` | Ativa o som. Usa seu último áudio marcado ou extrai a faixa do vídeo. O padrão é desligado. |

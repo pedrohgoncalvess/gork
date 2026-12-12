@@ -120,6 +120,7 @@ async def static_sticker(
         no_color: bool = False,
         direction: str | None = None,
         resize: bool = False,
+        inherit_caption: bool = True,
 ) -> str:
     message_repo = MessageRepository(db)
 
@@ -127,10 +128,11 @@ async def static_sticker(
         db_message.quoted_message_id
     ) if db_message.quoted_message_id else None
 
-    if caption_text is None:
-        caption_text = clean_text(db_message.content) if db_message.content else None
-    if not caption_text and quoted_message:
-        caption_text = clean_text(quoted_message.content) if quoted_message.content else None
+    if inherit_caption:
+        if caption_text is None:
+            caption_text = clean_text(db_message.content) if db_message.content else None
+        if not caption_text and quoted_message:
+            caption_text = clean_text(quoted_message.content) if quoted_message.content else None
 
     image_base64 = None
     using_profile_picture = False
@@ -152,7 +154,7 @@ async def static_sticker(
     if image_base64 is None and source_image_bytes is None and quoted_message:
         user_repo = UserRepository(db)
         user = await user_repo.find_by_id(quoted_message.user_id) if not gork_req else await user_repo.find_by_id(db_message.user_id)
-        if not current_has_media and not quoted_has_media:
+        if inherit_caption and not current_has_media and not quoted_has_media:
             caption_text = clean_text(quoted_message.content) if quoted_message.content else None
         if caption_text:
             pattern = r'@(\d+)'

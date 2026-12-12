@@ -32,16 +32,17 @@ from s3 import S3Client
 from services import parse_params
 
 
+_NEGATIVE_PARAM_VALUES = {"false", "f", "0", "no", "n"}
+
+
 def _param_enabled(value) -> bool:
     return str(value).lower() in ["true", "t", "1", "yes", "y"]
 
 
 def _fill_enabled(params: dict) -> bool:
     direction = params.get("direction")
-    has_direction = (
-        direction is not None
-        and str(direction).strip().lower() not in {"", "false", "f", "0", "no", "n"}
-    )
+    direction = "" if direction is None else str(direction).strip().lower()
+    has_direction = bool(direction) and direction not in _NEGATIVE_PARAM_VALUES
     return _param_enabled(params.get("fill", "false")) or has_direction
 
 
@@ -482,6 +483,7 @@ async def handle_sticker_command(
                 source_kind = "image"
             source_message_id = db_message.message_id
 
+    current_has_media = source_kind is not None
     if not source_kind and quoted_message:
         source_message = quoted_message
         source_kind = _context_media_kind(context, "quoted")
@@ -512,6 +514,11 @@ async def handle_sticker_command(
             source_kind = quoted_source_kind
             source_message_id = quoted_source_id
 
+    caption_text = None
+    if source_kind and str(params.get("text")).strip().lower() in _NEGATIVE_PARAM_VALUES:
+        # Keep a new caption written in the reply while omitting the media's caption.
+        caption_text = "" if current_has_media else clean_text(current_content)
+
     effect = params.get("effect")
     source_bytes = None
     if source_message and (
@@ -539,9 +546,10 @@ async def handle_sticker_command(
         blur = _parse_blur(params)
         no_color = _param_enabled(params.get("no-color", "false"))
 
-        caption_text = clean_text(db_message.content) if db_message.content else None
-        if not caption_text and source_message.content:
-            caption_text = clean_text(source_message.content) if source_message.content else None
+        if caption_text is None:
+            caption_text = clean_text(current_content)
+            if not caption_text and source_message.content:
+                caption_text = clean_text(source_message.content)
 
         if not source_bytes:
             await logger.error(
@@ -614,11 +622,13 @@ async def handle_sticker_command(
             blur=blur,
             font_size_param=font_size,
             source_image_bytes=source_bytes,
+            caption_text=caption_text,
             context=context,
             dead=dead,
             no_color=no_color,
             direction=params.get("direction"),
             resize=resize,
+            inherit_caption=caption_text is None,
         )
     except Exception as error:
         await logger.error(

@@ -35,7 +35,7 @@ COMMANDS = [
             (":fill", "Preenche todo o tamanho do sticker cortando o excesso da imagem.", [("true", "Verdadeiro"),]),
             (":direction", "Ativa o preenchimento e escolhe qual região do recorte preservar; o padrão é o centro.", [("top", "Cima"), ("bottom", "Baixo"), ("left", "Esquerda"), ("right", "Direita"), ("top-left", "Cima e esquerda"), ("top-right", "Cima e direita"), ("bottom-left", "Baixo e esquerda"), ("bottom-right", "Baixo e direita")]),
             (":url", "Usa um link do Twitter/X ou do YouTube como fonte da figurinha.", [("https://x.com/usuario/status/12345", "Link do post"),]),
-            (":text", "Usa o texto do post do Twitter/X como legenda do sticker.", [("t", "Verdadeiro"),]),
+            (":text", "A legenda da mídia enviada ou citada no WhatsApp entra por padrão. Use :text=f para ignorá-la. Uma legenda escrita na resposta ainda pode ser usada. No X/Twitter, :text=t inclui o texto do post.", [("f", "Ignora a legenda da mídia no WhatsApp. Também aceita false, n, no e 0"), ("t", "Inclui o texto do post do X/Twitter")]),
             (":tweet", "Cria um cartão de tweet com autor, avatar, texto e foto. Use !sticker :tweet <link> ou !sticker :tweet=<link>; também aceita posts só de texto.", [("t", "Verdadeiro"),]),
             (":effect", "Adiciona um efeito e transforma imagens estáticas em figurinhas animadas.", [
                 ("explosion", "Explosão ActionVFX repetida no centro da imagem/vídeo"),
