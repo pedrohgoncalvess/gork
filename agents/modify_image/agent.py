@@ -571,6 +571,8 @@ async def _generate_image(
         context: Optional[dict] = None,
         feedback_remote_id: str | None = None,
 ) -> str:
+    from api.routes.webhook.waha.handles.core import resolve_command
+
     identity_photos: list[tuple[str, User]] = []
     
     async with PgConnection() as db:
@@ -592,15 +594,16 @@ async def _generate_image(
 
         gork_user = await user_repo.find_by_phone_or_id((await get_instance_number()))
 
-        # A literal command must never be rewritten using conversation history.
-        if db_message and re.search(r"!image\b", db_message.content or "", re.IGNORECASE):
+        command, message_content = resolve_command(db_message.content if db_message else None)
+        # An explicit image request keeps the user's wording.
+        if command == "image":
             action_params = None
 
         raw_user_message = ""
         if action_params and action_params.get("prompt"):
             raw_user_message = str(action_params.get("prompt"))
-        elif db_message and db_message.content:
-            raw_user_message = db_message.content
+        elif db_message:
+            raw_user_message = message_content if command == "image" else db_message.content or ""
 
         # Fetch explicitly mentioned users
         mentions = await get_mentions_from_content(db_message, db) if db_message else []

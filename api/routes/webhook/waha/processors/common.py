@@ -29,9 +29,8 @@ from api.routes.webhook.waha.handles import (
     handle_version_command,
     handle_video_command,
     handle_youtube_command,
-    get_explicit_command_feature,
-    has_explicit_command,
 )
+from api.routes.webhook.waha.handles.core import resolve_command
 from database.models.base import User
 from api.routes.webhook.waha.handles.media_tag import handle_tag_command
 from database.models.content import Message
@@ -51,13 +50,7 @@ async def process_commands(
         context: dict[str, str],
         db_message: Message,
 ):
-    treated_text = clean_text(conversation)
-    has_explicit = has_explicit_command(conversation)
-    requested_command = (
-        get_explicit_command_feature(conversation)
-        if has_explicit
-        else "interaction"
-    )
+    requested_command, conversation = resolve_command(conversation)
     disabled_message = await get_disabled_command_message(
         db=db,
         command=requested_command or "interaction",
@@ -68,10 +61,10 @@ async def process_commands(
         await send_message(remote_id, disabled_message, message_id)
         return
 
-    if has_explicit:
+    if requested_command:
         await process_explicit_commands(
-            conversation, remote_id, message_id, user,
-            body, group_id, treated_text, db, scheduler, context, db_message
+            requested_command, conversation, remote_id, message_id, user,
+            body, group_id, db, scheduler, context, db_message
         )
     else:
         await handle_conversation_agent(
@@ -81,58 +74,57 @@ async def process_commands(
 
 
 async def process_explicit_commands(
+        command: str,
         conversation: str,
         remote_id: str,
         message_id: str,
         user: User,
         body: dict,
         group_id: Optional[int],
-        treated_text: str,
         db: AsyncSession,
         scheduler: AsyncIOScheduler,
         context: dict[str, str],
         db_message: Message,
 ):
-    lw_conversation = conversation.lower()
-    if re.search(r"(?<!\S)!ban(?=\s|$)", lw_conversation):
+    if command == "ban":
         from services.group_ban import handle_ban_command
         await handle_ban_command(remote_id, conversation, message_id, body)
         return
-    if re.search(r"(?<!\S)!unban(?=\s|$)", lw_conversation):
+    if command == "unban":
         from services.group_ban import handle_unban_command
         await handle_unban_command(remote_id, conversation, message_id, body)
         return
-    if "!status" in lw_conversation:
+    if command == "status":
         await send_message(remote_id, "🤖 Robo do mito está pronto", message_id)
         return
 
-    if "!help" in lw_conversation:
+    if command == "help":
         await handle_help_command(remote_id, message_id)
         return
 
-    if re.search(r"(?<!\S)!version(?=\s|$)", lw_conversation):
+    if command == "version":
         await handle_version_command(remote_id, message_id)
         return
 
-    if "!model" in lw_conversation:
+    if command == "model":
         await handle_model_command(remote_id, message_id, db, user_id=user.id, group_id=group_id)
         return
 
-    if "!resume" in lw_conversation:
+    if command == "resume":
         await handle_resume_command(remote_id, message_id, user.id, group_id)
         return
 
-    if "!transcribe" in lw_conversation:
+    if command == "transcribe":
         await handle_transcribe_command(remote_id, message_id, body, user.id, group_id)
         return
 
-    if re.search(r"(?<!\S)!audio(?=\s|$)", lw_conversation):
+    if command == "audio":
         await handle_audio_command(
             conversation, remote_id, user, db_message, db, scheduler, context, group_id,
         )
         return
 
-    if "!image" in lw_conversation:
+    if command == "image":
         await handle_image_command(
             remote_id,
             user.id,
@@ -141,23 +133,23 @@ async def process_explicit_commands(
         )
         return
 
-    if "!describe" in lw_conversation:
+    if command == "describe":
         await handle_describe_image_command(remote_id, db_message, db_message.user_id, db, group_id)
         return
 
-    if re.search(r"(?<!\S)!deactivate(?=\s|$)", lw_conversation):
+    if command == "deactivate":
         await handle_deactivate_command(remote_id, db_message, db, context)
         return
 
-    if "!sticker" in lw_conversation:
+    if command == "sticker":
         await handle_sticker_command(remote_id, db_message, db, context)
         return
 
-    if re.search(r"(?<!\S)!tag(?=\s|$)", lw_conversation):
+    if command == "tag":
         await handle_tag_command(remote_id, db_message, context)
         return
 
-    if "!video" in lw_conversation:
+    if command == "video":
         await handle_video_command(
             remote_id=remote_id,
             user_id=user.id,
@@ -166,13 +158,13 @@ async def process_explicit_commands(
         )
         return
 
-    if "!remember" in lw_conversation:
+    if command == "remember":
         await handle_remember_command(
-            scheduler, remote_id, message_id, user.id, treated_text, group_id
+            scheduler, remote_id, message_id, user.id, clean_text(conversation), group_id
         )
         return
 
-    if "!usage" in lw_conversation:
+    if command == "usage":
         params = parse_params(conversation)
         if group_id:
             await handle_consumption_command(
@@ -191,43 +183,43 @@ async def process_explicit_commands(
             )
         return
 
-    if "!gallery" in lw_conversation:
+    if command == "gallery":
         if group_id:
             await handle_list_images_command(remote_id, db_message, db, group_id=group_id)
         else:
             await handle_list_images_command(remote_id, db_message, db, user_id=user.id)
         return
 
-    if "!picture" in lw_conversation:
+    if command == "picture":
         mentions = await get_mentions_from_content(db_message, db)
         await handle_picture_command(remote_id, mentions)
         return
 
-    if "!favorite" in lw_conversation:
-        if "!list" in lw_conversation:
+    if command == "favorite":
+        if re.search(r"(?<!\S)!list(?=\s|$)", conversation, re.IGNORECASE):
             await handle_list_favorites_message(remote_id, db, message_id, user.id, group_id)
             return
 
-        if "!remove" in lw_conversation:
+        if re.search(r"(?<!\S)!remove(?=\s|$)", conversation, re.IGNORECASE):
             await handle_remove_favorite(remote_id, db, conversation, user.id if not group_id else None, group_id)
             return
 
         await handle_favorite_message(remote_id, context, db)
         return
 
-    if "!twitter" in lw_conversation:
+    if command == "twitter":
         await handle_twitter_command(remote_id, conversation, message_id)
         return
 
-    if "!instagram" in lw_conversation:
+    if command == "instagram":
         await handle_instagram_command(remote_id, conversation, message_id)
         return
 
-    if re.search(r"(?<!\S)!youtube(?=\s|$)", lw_conversation):
+    if command == "youtube":
         await handle_youtube_command(remote_id, conversation, message_id)
         return
 
-    if "!philo" in lw_conversation:
+    if command == "philo":
         params = parse_params(conversation)
         await handle_philo_command(
             remote_id=remote_id,
