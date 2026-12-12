@@ -17,8 +17,9 @@ digitado. Recursos podem depender de modelos, arquivos, credenciais e permissõe
 
 | Comando | Função e exemplo |
 | --- | --- |
-| `!help` | Mostra os comandos e opções; ignora o resto da mensagem. |
+| `!help` | Mostra os comandos e opções. Use `!help :image` para ver a categoria de imagens, `!help :sticker` para ver um comando ou `!help :command=image` para ver só `!image`. |
 | `!version` | Mostra a tag da versão do Gork em execução e o link para ela no GitHub. |
+| `!change-log` | Lista as notas publicadas. Use `:version=0.2.1` para ver só essa versão ou `:version=2.1` para usar o major em execução. |
 | `!status` | Verifica disponibilidade pelo caminho do comando. |
 | `!model` | Informa o modelo resolvido para a conversa. |
 | `!search <termo>` | Pesquisa na internet e resume; não é pesquisa de mensagens privadas. |
@@ -87,7 +88,8 @@ usar a ação generate_sticker para uma cena nova com legenda.
 | `:fill true` | Preenche recortando excedente; centro é o padrão. |
 | `:direction top` | Preserva região: top, bottom, left, right, top-left, top-right, bottom-left ou bottom-right. |
 | `:url=<link>` | Usa mídia do X/Twitter ou vídeo ou Short do YouTube. Também aceita o link diretamente no comando ou em mensagem citada. |
-| `:text t` | Usa texto do post como legenda. |
+| `:text=f` | Ignora a legenda da mídia enviada ou citada no WhatsApp. Também aceita `false`, `n`, `no` e `0`. Você pode escrever uma nova legenda na resposta. |
+| `:text=t` | Usa o texto do post do X/Twitter como legenda. A mídia do WhatsApp já inclui a legenda por padrão. |
 | `:tweet <url-X>` | Renderiza cartão com autor/avatar/texto e primeira prévia de mídia, quando disponível. |
 | `:effect rotation` | Anima/aplica efeito. |
 | `:audio` | Ativa o som. Usa seu último áudio marcado ou extrai a faixa do vídeo. O padrão é desligado. |

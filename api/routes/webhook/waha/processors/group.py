@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.routes.webhook.waha.handles.audio import transcribe_audio
 from api.routes.webhook.waha.handles.core import (
     get_explicit_command_feature,
-    has_explicit_command,
     is_message_too_old,
 )
 from api.routes.webhook.waha.processors.common import process_commands
@@ -28,9 +27,6 @@ from services import (
 from services.message_buffer import buffer_group_message, clear_group_message_buffer
 from services.conversation_lock import serialize_group_conversation
 from utils import get_instance_number
-
-
-_explicit_command_feature = get_explicit_command_feature
 
 
 async def process_group_message(
@@ -191,13 +187,13 @@ async def process_group_message(
         and not is_quoted_image
     )
 
-    has_explicit = has_explicit_command(conversation)
+    requested_feature = get_explicit_command_feature(conversation)
 
-    if is_mention or is_reply_to_gork or has_explicit:
+    if is_mention or is_reply_to_gork or requested_feature:
         if group.auto_message:
             await clear_group_message_buffer(group.id)
 
-    if not is_mention and not is_reply_to_gork and not has_explicit:
+    if not is_mention and not is_reply_to_gork and not requested_feature:
         if group.auto_message:
             await buffer_group_message(
                 group_id=group.id,
@@ -207,11 +203,7 @@ async def process_group_message(
             )
         return
 
-    requested_feature = (
-        _explicit_command_feature(conversation)
-        if has_explicit
-        else "interaction"
-    )
+    requested_feature = requested_feature or "interaction"
     if await is_feature_blocked(
         db,
         user.id,

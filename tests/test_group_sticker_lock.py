@@ -56,6 +56,11 @@ class GroupStickerLockTests(unittest.IsolatedAsyncioTestCase):
         dispatch.assert_awaited_once()
         lock.assert_not_called()
 
+    async def test_misspelled_sticker_is_recognized_without_a_mention(self):
+        dispatch, lock, _ = await self._process("!sitker teste")
+        dispatch.assert_awaited_once()
+        lock.assert_not_called()
+
     async def test_ban_does_not_wait_for_an_agent_conversation_lock(self):
         dispatch, lock, _ = await self._process('@Gork !ban @222 :expiration=5')
         dispatch.assert_awaited_once()
