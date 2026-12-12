@@ -275,8 +275,7 @@ async def handle_version_command(remote_id: str, message_id: str):
     await send_message(remote_id, message, message_id)
 
 
-async def handle_help_command(remote_id: str, message_id: str):
-    voices = await available_voices()
+async def handle_help_command(remote_id: str, message_id: str, conversation: str = ""):
     category_info = {
         "interaction": ("💬 *INTERAÇÃO*", []),
         "search": ("🔍 *BUSCA & INFORMAÇÃO*", []),
@@ -288,15 +287,41 @@ async def handle_help_command(remote_id: str, message_id: str):
         "media": ("📹 *MÍDIA*", []),
     }
 
+    filter_match = re.search(r"(?<!\S):(\S+)", conversation)
+    filter_name = filter_match[1].lower() if filter_match else ""
+    selected_category = filter_name if filter_name in category_info else None
+    selected_command = None
+    if filter_name and selected_category is None:
+        selected_command = "!" + filter_name.removeprefix("command=")
+
     for cmd, desc, category, params in COMMANDS:
-        if category != "hidden" and desc:
-            category_info[category][1].append((cmd, desc, params))
+        if category not in category_info or not desc:
+            continue
+        if selected_category and category != selected_category:
+            continue
+        if selected_command and cmd != selected_command:
+            continue
+        category_info[category][1].append((cmd, desc, params))
+
+    filter_guide = [
+        "Use `!help :image` para ver uma categoria ou `!help :sticker` para ver um comando.",
+        "Use `!help :command=image` para ver só o comando `!image`.",
+        "",
+        "*Categorias disponíveis*",
+        ", ".join(f"`:{category}`" for category in category_info),
+    ]
+    if not any(commands for _, commands in category_info.values()):
+        message = "\n".join(["Filtro de ajuda desconhecido.", "", *filter_guide])
+        await send_message(remote_id, message, message_id)
+        return
 
     help_parts = [
         "🤖 *COMANDOS DO GORK*",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━",
         ""
     ]
+    if not filter_name or selected_command == "!help":
+        help_parts.extend([*filter_guide, ""])
 
     for category, (title, commands) in category_info.items():
         if commands:
@@ -313,6 +338,7 @@ async def handle_help_command(remote_id: str, message_id: str):
                             help_parts.append(f"    Opções:\n {options_str}")
 
                 if cmd == "!audio":
+                    voices = await available_voices()
                     help_parts.append("  _Vozes disponíveis (áudio sintético):_")
                     for voice in voices:
                         help_parts.append(f"  • :voice={voice.name} — {voice.display_name}")
@@ -320,6 +346,10 @@ async def handle_help_command(remote_id: str, message_id: str):
                         help_parts.append("  Nenhuma voz de clonagem cadastrada.")
 
             help_parts.append("")
+
+    if filter_name:
+        await send_message(remote_id, "\n".join(help_parts).rstrip(), message_id)
+        return
 
     help_parts.extend([
         "━━━━━━━━━━━━━━━━━━━━━━━━━━",

@@ -17,7 +17,7 @@ digitado. Recursos podem depender de modelos, arquivos, credenciais e permissõe
 
 | Comando | Função e exemplo |
 | --- | --- |
-| `!help` | Mostra os comandos e opções; ignora o resto da mensagem. |
+| `!help` | Mostra os comandos e opções. Use `!help :image` para ver a categoria de imagens, `!help :sticker` para ver um comando ou `!help :command=image` para ver só `!image`. |
 | `!version` | Mostra a tag da versão do Gork em execução e o link para ela no GitHub. |
 | `!status` | Verifica disponibilidade pelo caminho do comando. |
 | `!model` | Informa o modelo resolvido para a conversa. |

@@ -1,8 +1,9 @@
 import unittest
-from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 from api.routes.webhook.waha.handles.utility import handle_help_command
+from api.routes.webhook.waha.processors.common import process_commands
 
 
 class HelpCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -24,6 +25,49 @@ class HelpCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("*!video*", help_message)
         self.assertIn(":voice=new_voice", help_message)
         self.assertIn("Nova voz", help_message)
+        self.assertIn("!help :sticker", help_message)
+        self.assertIn("!help :image", help_message)
+
+    async def test_sticker_filter_from_webhook_dispatch(self):
+        with (
+            patch("api.routes.webhook.waha.handles.utility.send_message", new=AsyncMock()) as send,
+            patch("api.routes.webhook.waha.handles.utility.available_voices", new=AsyncMock()) as voices,
+            patch("api.routes.webhook.waha.processors.common.get_disabled_command_message", new=AsyncMock(return_value=None)),
+        ):
+            await process_commands(
+                "!HELP :sTicKer", "remote", "message-id", SimpleNamespace(id=7),
+                {}, 3, Mock(), Mock(), {}, Mock(),
+            )
+
+        send.assert_awaited_once()
+        help_message = send.await_args.args[1]
+        self.assertIn("*!sticker*", help_message)
+        self.assertIn("*:no-background*", help_message)
+        self.assertNotIn("*!image*", help_message)
+        self.assertNotIn("*!audio*", help_message)
+        voices.assert_not_awaited()
+
+    async def test_image_category_and_single_image_command(self):
+        with patch("api.routes.webhook.waha.handles.utility.send_message", new=AsyncMock()) as send:
+            await handle_help_command("remote", "message-id", "!help :image")
+            await handle_help_command("remote", "message-id", "!help :command=image")
+
+        category, command = (call.args[1] for call in send.await_args_list)
+        self.assertIn("*!image*", category)
+        self.assertIn("*!sticker*", category)
+        self.assertNotIn("*!audio*", category)
+        self.assertIn("*!image*", command)
+        self.assertNotIn("*!sticker*", command)
+
+    async def test_unknown_or_hidden_filter_returns_usage(self):
+        with patch("api.routes.webhook.waha.handles.utility.send_message", new=AsyncMock()) as send:
+            for selector in (":unexpected", ":english"):
+                with self.subTest(selector=selector):
+                    await handle_help_command("remote", "message-id", f"!help {selector}")
+                    help_message = send.await_args.args[1]
+                    self.assertIn("Filtro de ajuda desconhecido", help_message)
+                    self.assertIn("!help :sticker", help_message)
+                    self.assertNotIn("*!sticker*", help_message)
 
 
 if __name__ == "__main__":

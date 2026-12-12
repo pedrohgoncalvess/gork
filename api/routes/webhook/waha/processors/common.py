@@ -99,7 +99,7 @@ async def process_explicit_commands(
         return
 
     if command == "help":
-        await handle_help_command(remote_id, message_id)
+        await handle_help_command(remote_id, message_id, conversation)
         return
 
     if command == "version":
