@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.routes.webhook.waha.handles import (
     clean_text,
     handle_audio_command,
+    handle_change_log_command,
     handle_consumption_command,
     handle_deactivate_command,
     handle_conversation_agent,
@@ -104,6 +105,10 @@ async def process_explicit_commands(
 
     if command == "version":
         await handle_version_command(remote_id, message_id)
+        return
+
+    if command == "change-log":
+        await handle_change_log_command(remote_id, message_id, conversation)
         return
 
     if command == "model":

@@ -38,4 +38,6 @@ Se o GitHub registrar a tag sem iniciar o workflow, publique em `main` um commit
 
 No WhatsApp, envie `!version` para ver a tag gravada na imagem da API em execução e abrir a versão correspondente no GitHub. Builds locais sem `GORK_RELEASE_TAG` informam que estão sem tag de versão.
 
+Use `!change-log` para listar todas as versões documentadas em `CHANGELOG.md`. Com `!change-log :version=0.2.1`, o Gork mostra só essa versão. O atalho `!change-log :version=2.1` usa o major da tag em execução ou, em builds sem tag, de `pyproject.toml`.
+
 O Gork lê o `CHANGELOG.md` que acompanha a imagem por meio de `consult_gork_knowledge` com `topic=releases`. A consulta também informa `project_version` de `pyproject.toml`. Versões antigas podem ser consultadas pelas notas preservadas no arquivo.

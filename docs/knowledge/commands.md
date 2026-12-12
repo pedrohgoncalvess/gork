@@ -19,6 +19,7 @@ digitado. Recursos podem depender de modelos, arquivos, credenciais e permissõe
 | --- | --- |
 | `!help` | Mostra os comandos e opções. Use `!help :image` para ver a categoria de imagens, `!help :sticker` para ver um comando ou `!help :command=image` para ver só `!image`. |
 | `!version` | Mostra a tag da versão do Gork em execução e o link para ela no GitHub. |
+| `!change-log` | Lista as notas publicadas. Use `:version=0.2.1` para ver só essa versão ou `:version=2.1` para usar o major em execução. |
 | `!status` | Verifica disponibilidade pelo caminho do comando. |
 | `!model` | Informa o modelo resolvido para a conversa. |
 | `!search <termo>` | Pesquisa na internet e resume; não é pesquisa de mensagens privadas. |

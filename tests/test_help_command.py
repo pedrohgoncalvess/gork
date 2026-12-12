@@ -27,6 +27,8 @@ class HelpCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Nova voz", help_message)
         self.assertIn("!help :sticker", help_message)
         self.assertIn("!help :image", help_message)
+        self.assertIn("*!change-log*", help_message)
+        self.assertIn("*:version*", help_message)
 
     async def test_sticker_filter_from_webhook_dispatch(self):
         with (

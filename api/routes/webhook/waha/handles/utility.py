@@ -1,7 +1,6 @@
 import calendar
 import re
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +11,7 @@ from database import PgConnection
 from database.models.manager.interaction import Interaction
 from database.operations.manager import AgentRepository, InteractionRepository, ModelConversationRepository
 from external.waha import send_message
+from services.gork_knowledge import ROOT as PROJECT_ROOT, read_project_version
 from voices.catalog import available_voices
 
 
@@ -259,20 +259,95 @@ async def token_consumption(
 
 # ── Handles ──────────────────────────────────────────────────────────────────
 
-RELEASE_TAG_FILE = Path(__file__).resolve().parents[5] / ".gork-release-tag"
+RELEASE_TAG_FILE = PROJECT_ROOT / ".gork-release-tag"
+CHANGELOG_FILE = PROJECT_ROOT / "CHANGELOG.md"
+CHANGELOG_MESSAGE_LENGTH = 3500
+_RELEASE_VERSION = r"[0-9]+(?:\.[0-9]+){2}"
+
+
+def _read_release_tag() -> str:
+    try:
+        return RELEASE_TAG_FILE.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
 
 
 async def handle_version_command(remote_id: str, message_id: str):
-    try:
-        tag = RELEASE_TAG_FILE.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        tag = ""
-
+    tag = _read_release_tag()
     if tag:
         message = f"Gork {tag}\nhttps://github.com/pedrohgoncalvess/gork/tree/{tag}"
     else:
         message = "Este build do Gork está sem tag de versão."
     await send_message(remote_id, message, message_id)
+
+
+def _current_release_major() -> str | None:
+    tag = re.fullmatch(rf"v?({_RELEASE_VERSION})", _read_release_tag(), re.IGNORECASE)
+    if tag:
+        return tag[1].split(".", 1)[0]
+    try:
+        version = read_project_version()
+    except (OSError, ValueError):
+        return None
+    if isinstance(version, str) and re.fullmatch(_RELEASE_VERSION, version):
+        return version.split(".", 1)[0]
+    return None
+
+
+def _format_changelog(changelog: str, version: str | None) -> str:
+    releases = []
+    for section in re.split(r"^##[ \t]+", changelog, flags=re.MULTILINE)[1:]:
+        heading, _, notes = section.partition("\n")
+        release = re.match(rf"\[({_RELEASE_VERSION})\](?=\s|$)", heading)
+        if not release or (version and release[1] != version):
+            continue
+        notes = re.sub(r"^###[ \t]+(.+)$", r"*\1*", notes, flags=re.MULTILINE)
+        notes = re.sub(r"^([ \t]*)[-*+][ \t]+", r"\1• ", notes, flags=re.MULTILINE)
+        releases.append(f"*{release[1]}*:\n{notes.strip()}".rstrip())
+    return "\n\n".join(releases)
+
+
+async def handle_change_log_command(remote_id: str, message_id: str, conversation: str):
+    version = None
+    selector = re.search(r"(?<!\S):version(?:=(\S*))?(?=\s|$)", conversation, re.IGNORECASE)
+    if selector:
+        match = re.fullmatch(r"v?([0-9]+(?:\.[0-9]+){1,2})", selector[1] or "", re.IGNORECASE)
+        if not match:
+            await send_message(remote_id, "Use `!change-log :version=0.2.1` ou `!change-log :version=2.1`.", message_id)
+            return
+        version = match[1]
+        if version.count(".") == 1:
+            major = _current_release_major()
+            if major is None:
+                await send_message(remote_id, "Informe a versão completa, por exemplo `!change-log :version=0.2.1`.", message_id)
+                return
+            version = f"{major}.{version}"
+
+    try:
+        changelog = CHANGELOG_FILE.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        await send_message(remote_id, "O changelog não está disponível neste build.", message_id)
+        return
+
+    notes = _format_changelog(changelog, version)
+    if not notes:
+        message = f"Não encontrei notas para a versão {version}." if version else "O changelog ainda não tem versões publicadas."
+        await send_message(remote_id, message, message_id)
+        return
+
+    is_first = True
+    while len(notes) > CHANGELOG_MESSAGE_LENGTH:
+        limit = CHANGELOG_MESSAGE_LENGTH
+        end = notes.rfind("\n\n", 0, limit + 1)
+        if end <= 0:
+            end = notes.rfind("\n", 0, limit + 1)
+        if end <= 0:
+            end = limit
+        await send_message(remote_id, notes[:end], message_id, is_first=is_first, simulate_typing=False)
+        notes = notes[end:].lstrip("\n")
+        is_first = False
+    if notes:
+        await send_message(remote_id, notes, message_id, is_first=is_first, simulate_typing=False)
 
 
 async def handle_help_command(remote_id: str, message_id: str, conversation: str = ""):

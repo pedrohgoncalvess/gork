@@ -96,6 +96,11 @@ def _sections(content, *, release_notes=False):
         yield heading, "\n".join(lines).strip()
 
 
+def read_project_version() -> str | None:
+    with (ROOT / "pyproject.toml").open("rb") as metadata:
+        return tomllib.load(metadata).get("project", {}).get("version")
+
+
 def consult(arguments):
     validate(arguments, SCHEMA)
     topic, query = arguments.get("topic"), arguments.get("query", "").strip()
@@ -139,8 +144,7 @@ def consult(arguments):
               "notice": "Referência documental; confira ressalvas e pendências. Não é inspeção do ambiente em execução."}
     if topic == "releases":
         try:
-            with (ROOT / "pyproject.toml").open("rb") as metadata:
-                result["project_version"] = tomllib.load(metadata).get("project", {}).get("version")
+            result["project_version"] = read_project_version()
         except (OSError, ValueError):
             unavailable.append("pyproject.toml")
             result["is_error"] = not results

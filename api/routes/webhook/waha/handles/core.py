@@ -8,6 +8,9 @@ COMMANDS = [
     ("!status", "Verifica se o Gork está disponível.", "utility", []),
     ("!help", "Mostra os comandos e seus parâmetros. Aceita filtros por categoria ou comando.", "utility", []),
     ("!version", "Mostra a tag da versão do Gork em execução.", "utility", []),
+    ("!change-log", "Lista as notas de todas as versões publicadas.", "utility", [
+        (":version", "Mostra só uma versão. Use a versão completa ou omita o primeiro número para usar o major atual.", [("0.2.1", "Versão completa"), ("2.1", "Versão 0.2.1 em um build da série 0.x")]),
+    ]),
     ("!ban", "Abre votação para banimento temporário. Exige Gork admin, ao menos 1/3 dos membros sem o Gork e mínimo de 3 votantes; maioria decide. Empate não aprova. Encerra antes se todos votarem. Use !ban @usuário.", "utility", [
         (":time", "Duração do banimento; padrão 30 minutos, máximo 3 horas.", [("3hr", "3 horas"), ("30min", "30 minutos"), ("120", "120 minutos"), ("1:30", "1 hora e 30 minutos")]),
         (":expiration", "Prazo da votação em minutos; mínimo 5, padrão 10, máximo 20.", [("5", "5 minutos"), ("10", "10 minutos"), ("20", "20 minutos")]),
@@ -114,7 +117,7 @@ COMMANDS = [
 
 # Keep the dispatch order when a message contains multiple exact commands.
 _COMMAND_PRIORITY = (
-    "ban", "unban", "status", "help", "version", "model", "resume", "transcribe",
+    "ban", "unban", "status", "help", "version", "change-log", "model", "resume", "transcribe",
     "audio", "image", "describe", "deactivate", "sticker", "tag", "video",
     "remember", "usage", "gallery", "picture", "favorite", "twitter", "instagram",
     "youtube", "philo", "search", "english", "list", "remove",
