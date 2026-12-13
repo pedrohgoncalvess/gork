@@ -17,6 +17,7 @@ from services.media_search import (
     INSTRUCTION as MEDIA_INSTRUCTION, MAX_MEDIA_OPTIONS, MEDIA_SEND_ACTIONS,
     SEND_ACTION_BY_TYPE, search_media,
 )
+from services.search_progress import SearchProgressRequired
 
 
 MAX_TOOL_ROUNDS = 6
@@ -185,6 +186,12 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
     request = deepcopy(payload)
     request["messages"].insert(1, {"role": "system", "content": INSTRUCTION})
     request["messages"].insert(1, {"role": "system", "content": MEDIA_INSTRUCTION})
+    request["messages"].insert(1, {"role": "system", "content": (
+        "For the first search_media tool call or web_search action in a request, provide progress_message "
+        "in the arguments or parameters. Write one brief sentence in the user's language about what you will look for. "
+        "Use this field for the search notice. Other message actions may convey useful information. "
+        "Use the results before deciding your next search or answer. Subsequent searches share the same notice."
+    )})
     if has_remote_tools or unavailable:
         instruction = (
             "Configured MCP tools supply external data. Use native tool_calls when relevant, not JSON actions or invented calls. "
@@ -243,7 +250,10 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
                     arguments = json.loads(raw, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
                     if not isinstance(arguments, dict):
                         raise ValueError("Expected object")
-                    key = alias + json.dumps(arguments, sort_keys=True)
+                    cache_arguments = arguments
+                    if binding.get("media_search"):
+                        cache_arguments = {key: value for key, value in arguments.items() if key != "progress_message"}
+                    key = alias + json.dumps(cache_arguments, sort_keys=True)
                     if key not in cache:
                         started = time.monotonic()
                         try:
@@ -258,6 +268,8 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
                                             for item in result["results"]
                                         )
                                         cache[key] = json.dumps(result, ensure_ascii=False)
+                                    except SearchProgressRequired as error:
+                                        output = json.dumps({"is_error": True, "error": str(error)})
                                     except Exception:
                                         cache[key] = json.dumps({"is_error": True, "error": "A busca de mídias falhou. Não invente resultados."})
                                 elif binding.get("local"):
@@ -272,7 +284,7 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
                             cache[key] = json.dumps({"is_error": True, "error": "Tempo de consulta MCP excedido."})
                         finally:
                             elapsed += time.monotonic() - started
-                    output = cache[key]
+                    output = cache.get(key, output)
                 except (ValueError, TypeError):
                     pass
             request["messages"].append({"role": "tool", "tool_call_id": call["id"], "content": output})

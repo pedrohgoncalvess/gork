@@ -57,6 +57,10 @@ request. The application verifies search provenance, scope and type before
 delivery. An empty search can lead to a clarification or a response explaining
 that no matching file was found.
 
+The first media or web search sends one short progress message written by the
+agent. Additional searches in the same request reuse that notice and can build
+on the results already found.
+
 Startup migrations add descriptions and embeddings to `content.sup_media`.
 Asset initialization copies descriptions from `assets/metadata.yaml`, generating
 embeddings only when descriptions changed or the vector is missing. New incoming

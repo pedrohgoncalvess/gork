@@ -77,6 +77,9 @@
           },
           "parameters": {
             "type": "object",
+            "properties": {
+              "progress_message": {"type": "string", "minLength": 1, "maxLength": 180, "description": "Brief notice written for the user before the first search in this request."}
+            },
             "description": "Action parameters. Structure varies by action type. For usage: optional user (partial group user name), when (e.g. 7d, 3w, 2m), and granularity (d/day, w/week, m/month)."
           }
         },

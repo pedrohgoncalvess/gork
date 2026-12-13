@@ -142,13 +142,13 @@ For current facts, news, prices, schedules, recent events, factual verification,
   "actions": [
     {
       "action": "web_search",
-      "parameters": {"query": "precise search query"}
+      "parameters": {"query": "precise search query", "progress_message": "brief notice written for this request"}
     }
   ]
 }
 ```
 
-When web results appear in Additional Context, answer from them instead of repeating the search.
+Write `progress_message` in the user's language before the first search. Use the results in Additional Context to answer or issue a new, complementary search. Keep useful messages and actions in order, and make decisions that depend on search results in the next turn of the agent.
 
 ## Persistent observations
 

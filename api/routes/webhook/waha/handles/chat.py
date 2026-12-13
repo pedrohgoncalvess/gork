@@ -157,24 +157,30 @@ async def handle_conversation_agent(
         )
         return
 
-    raw_response = await conversation_agent(
-        db=db,
-        user_id=user.id,
-        last_message_id=db_message.id,
-        group_id=db_message.group_id,
-    )
+    from services.search_progress import search_progress
 
-    await _dispatch_gork_response(
-        raw_response=raw_response,
-        remote_id=remote_id,
-        message_id=db_message.message_id,
-        user=user,
-        db=db,
-        db_message=db_message,
-        scheduler=scheduler,
-        context=context,
-        group_id=db_message.group_id,
-    )
+    async def send_progress(content: str) -> None:
+        await send_message(remote_id, content, db_message.message_id, simulate_typing=False)
+
+    with search_progress(send_progress):
+        raw_response = await conversation_agent(
+            db=db,
+            user_id=user.id,
+            last_message_id=db_message.id,
+            group_id=db_message.group_id,
+        )
+
+        await _dispatch_gork_response(
+            raw_response=raw_response,
+            remote_id=remote_id,
+            message_id=db_message.message_id,
+            user=user,
+            db=db,
+            db_message=db_message,
+            scheduler=scheduler,
+            context=context,
+            group_id=db_message.group_id,
+        )
 
 
 async def _dispatch_gork_response(
@@ -848,12 +854,28 @@ async def _dispatch_action(
             )
             return False
 
-        search_result = await _run_web_search(db, user, query, group_id)
-        web_search_context = (
-            "## Web Search Result\n"
-            f"Query: {query}\n\n"
-            f"{search_result}"
-        )
+        from services.search_progress import SearchProgressRequired, before_search
+
+        search_attempted = False
+        try:
+            await before_search(params.get("progress_message"))
+        except SearchProgressRequired:
+            web_search_context = (
+                "[SYSTEM NOTE: Web search has not started. Repeat your web_search action with the query "
+                "and a brief progress_message in the user's language so it can be sent before searching.]"
+            )
+        else:
+            search_attempted = True
+            try:
+                search_result = await _run_web_search(db, user, query, group_id)
+                web_search_context = f"## Web Search Result\nQuery: {query}\n\n{search_result}"
+            except Exception as error:
+                await logger.warning("ConversationHandle", "WebSearchFailed", type(error).__name__)
+                web_search_context = (
+                    f"## Web Search Result\nQuery: {query}\n\n"
+                    "The search failed. Use any earlier verified results, try another search if useful, "
+                    "or tell the user you could not complete it."
+                )
         additional_context = "\n\n".join(
             part for part in [database_context, web_search_context] if part
         )
@@ -876,7 +898,7 @@ async def _dispatch_action(
             group_id=group_id,
             web_search_depth=web_search_depth + 1,
             database_query_iteration=database_query_iteration,
-            database_context=database_context,
+            database_context=additional_context if search_attempted else database_context,
         )
         return False
 
