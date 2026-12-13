@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import mimetypes
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Optional
@@ -14,7 +15,7 @@ from external.waha import download_media
 from s3 import S3Client
 from embeddings import generate_text_embeddings
 from log import logger
-from agents.describe_video.agent import describe_video, is_animation
+from agents.describe_video.agent import describe_static_sticker, describe_video, is_animation
 
 
 MEDIA_DEFAULTS = {
@@ -41,6 +42,8 @@ def _content_type(media_type: str, extension: str) -> str:
     if media_type == "image" and extension in {"png", "gif", "webp", "jpeg", "jpg"}:
         normalized = "jpeg" if extension == "jpg" else extension
         return f"image/{normalized}"
+    if media_type == "document":
+        return mimetypes.guess_type(f"document.{extension}")[0] or default_content_type
     return default_content_type
 
 
@@ -57,10 +60,10 @@ async def save_media_if_new(
         media_base64: Optional[str] = None,
         media_name: Optional[str] = None,
 ) -> Media | None:
+    name = media_name
     if not media_base64:
-        media_base64, name = await download_media(media_message_id)
-    else:
-        name = media_name
+        media_base64, downloaded_name = await download_media(media_message_id)
+        name = name or downloaded_name
 
     if not media_base64:
         return None
@@ -80,18 +83,19 @@ async def save_media_if_new(
             await message_repo.update(message_id_db, {"media_id": existing_media.id})
         return existing_media
 
-    if description is None and (media_type == "video" or (
-        media_type in {"image", "sticker"} and is_animation(decoded)
+    if description is None and (media_type in {"video", "sticker"} or (
+        media_type == "image" and is_animation(decoded)
     )):
         try:
-            description = await describe_video(db, user_id, message_id, decoded, group_id)
+            describe = describe_static_sticker if media_type == "sticker" and not is_animation(decoded) else describe_video
+            description = await describe(db, user_id, message_id, decoded, group_id)
             if description:
                 description_embedding = await generate_text_embeddings(
                     text=description, message_id=message_id, db=db,
                     user_id=user_id, group_id=group_id,
                 ) or None
         except Exception as error:
-            await logger.warning("Media", "DescribeVideo", f"Failed to describe/embed {message_id}: {error}")
+            await logger.warning("Media", "Describe", f"Failed to describe/embed {message_id}: {type(error).__name__}")
 
     if group_id is not None:
         group_repo = GroupRepository(db)

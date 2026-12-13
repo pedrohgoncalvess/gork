@@ -157,24 +157,31 @@ async def handle_conversation_agent(
         )
         return
 
-    raw_response = await conversation_agent(
-        db=db,
-        user_id=user.id,
-        last_message_id=db_message.id,
-        group_id=db_message.group_id,
-    )
+    from services.public_image_delivery import public_image_turn
+    from services.search_progress import search_progress
 
-    await _dispatch_gork_response(
-        raw_response=raw_response,
-        remote_id=remote_id,
-        message_id=db_message.message_id,
-        user=user,
-        db=db,
-        db_message=db_message,
-        scheduler=scheduler,
-        context=context,
-        group_id=db_message.group_id,
-    )
+    async def send_progress(content: str) -> None:
+        await send_message(remote_id, content, db_message.message_id, simulate_typing=False)
+
+    with search_progress(send_progress), public_image_turn():
+        raw_response = await conversation_agent(
+            db=db,
+            user_id=user.id,
+            last_message_id=db_message.id,
+            group_id=db_message.group_id,
+        )
+
+        await _dispatch_gork_response(
+            raw_response=raw_response,
+            remote_id=remote_id,
+            message_id=db_message.message_id,
+            user=user,
+            db=db,
+            db_message=db_message,
+            scheduler=scheduler,
+            context=context,
+            group_id=db_message.group_id,
+        )
 
 
 async def _dispatch_gork_response(
@@ -646,9 +653,24 @@ async def _dispatch_action(
         await send_audio(remote_id, audio_b64, db_message.message_id)
         return True
 
-    elif action_type in ("send_audio", "send_video", "send_image"):
+    elif action_type == "send_public_image":
+        from services.public_image_delivery import deliver_public_image
+
+        try:
+            await deliver_public_image(remote_id, params.get("image_id"), params.get("caption", ""))
+        except Exception as error:
+            await logger.warning("ConversationHandle", "PublicImageDelivery", type(error).__name__)
+            await send_message(remote_id, "Não consegui enviar essa imagem da fonte original.", db_message.message_id)
+        return True
+
+    elif action_type in ("send_audio", "send_video", "send_image", "send_document"):
         from services.media_delivery import deliver_media
         try:
+            source_message_id = _optional_int_param(params, "message_id")
+            if source_message_id is not None and source_message_id not in (
+                db_message.id if db_message.media_id else None, db_message.quoted_message_id,
+            ):
+                raise ValueError("Media was not attached to or quoted by this request")
             await deliver_media(
                 db, remote_id=remote_id, user_id=user.id, group_id=group_id,
                 action_type=action_type, parameters=params, quoted_message_id=db_message.message_id,
@@ -843,12 +865,28 @@ async def _dispatch_action(
             )
             return False
 
-        search_result = await _run_web_search(db, user, query, group_id)
-        web_search_context = (
-            "## Web Search Result\n"
-            f"Query: {query}\n\n"
-            f"{search_result}"
-        )
+        from services.search_progress import SearchProgressRequired, before_search
+
+        search_attempted = False
+        try:
+            await before_search(params.get("progress_message"))
+        except SearchProgressRequired:
+            web_search_context = (
+                "[SYSTEM NOTE: Web search has not started. Repeat your web_search action with the query "
+                "and a brief progress_message in the user's language so it can be sent before searching.]"
+            )
+        else:
+            search_attempted = True
+            try:
+                search_result = await _run_web_search(db, user, query, group_id)
+                web_search_context = f"## Web Search Result\nQuery: {query}\n\n{search_result}"
+            except Exception as error:
+                await logger.warning("ConversationHandle", "WebSearchFailed", type(error).__name__)
+                web_search_context = (
+                    f"## Web Search Result\nQuery: {query}\n\n"
+                    "The search failed. Use any earlier verified results, try another search if useful, "
+                    "or tell the user you could not complete it."
+                )
         additional_context = "\n\n".join(
             part for part in [database_context, web_search_context] if part
         )
@@ -871,7 +909,7 @@ async def _dispatch_action(
             group_id=group_id,
             web_search_depth=web_search_depth + 1,
             database_query_iteration=database_query_iteration,
-            database_context=database_context,
+            database_context=additional_context if search_attempted else database_context,
         )
         return False
 

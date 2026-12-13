@@ -16,6 +16,7 @@ def commands_catalog() -> list[dict]:
                 for item in COMMANDS if item[0].startswith("!") and item[2] != "hidden"}
     commands["interaction"] = "Conversas e respostas do Gork"
     commands["mcp"] = "Consultas a servidores MCP configurados"
+    commands["send_document"] = "Envio de documentos arquivados"
     return [{"id": name, "description": description} for name, description in sorted(commands.items())]
 
 

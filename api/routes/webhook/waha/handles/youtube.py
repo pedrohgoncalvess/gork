@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
 from external.waha import send_message, send_video
+from external.youtube import youtube_video_url
 from log import logger
 
 
@@ -15,7 +16,6 @@ _URL_PATTERN = re.compile(
     r"""(?::url=(?P<quote>["'])?)?(?P<url>https?://[^\s<>"'`]+)(?(quote)(?P=quote))""",
     re.IGNORECASE,
 )
-_VIDEO_ID = re.compile(r"[a-zA-Z0-9_-]{11}")
 _YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
 _MAX_VIDEO_BYTES = 16 * 1024 * 1024
 
@@ -44,9 +44,7 @@ def _normalize_youtube_url(url: str) -> str | None:
             return None
     else:
         return None
-    if _VIDEO_ID.fullmatch(video_id):
-        return f"https://www.youtube.com/watch?v={video_id}"
-    return None
+    return youtube_video_url(video_id)
 
 
 def extract_youtube_url(text: str) -> str | None:

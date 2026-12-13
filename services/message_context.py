@@ -145,6 +145,12 @@ def verifiy_media(body: dict) -> dict[str, str]:
         medias.update({"sticker_message": message_id})
     if video_message:
         medias.update({"video_message": message_id})
+    if message_type == "documentMessage":
+        document = event_data["message"].get("documentMessage") or {}
+        medias["document_message"] = message_id
+        filename = document.get("fileName") or document.get("filename")
+        if isinstance(filename, str) and filename.strip():
+            medias["document_name"] = filename
     if text_quote:
         medias.update({"text_quote": (text_quote, quoted_id)})
     if tt_mentions:

@@ -95,11 +95,33 @@ def prepare_video(data: bytes) -> bytes | None:
 
 
 async def describe_video(db, user_id, message_id, data, group_id=None) -> str:
-    from services.agent_settings import apply_prompt_setting
-
     video = await asyncio.to_thread(prepare_video, data)
     if not video:
         return ""
+    return await _describe_media(db, user_id, message_id, group_id, "video", [
+        {"type": "text", "text": "Descreva este vídeo para busca semântica."},
+        {"type": "video_url", "video_url": {"url": "data:video/mp4;base64," + base64.b64encode(video).decode()}},
+    ])
+
+
+async def describe_static_sticker(db, user_id, message_id, data, group_id=None) -> str:
+    with Image.open(BytesIO(data)) as image:
+        picture = image.convert("RGBA")
+        picture.thumbnail((512, 512))
+        buffer = BytesIO()
+        picture.save(buffer, format="PNG")
+    return await _describe_media(db, user_id, message_id, group_id, "sticker", [
+        {"type": "text", "text": (
+            "Descreva apenas o que está visível nesta figurinha para busca. "
+            "Se houver texto legível, transcreva as palavras literalmente, no idioma original."
+        )},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()}},
+    ])
+
+
+async def _describe_media(db, user_id, message_id, group_id, kind, content) -> str:
+    from services.agent_settings import apply_prompt_setting
+
     agent = await AgentRepository(db).find_by_name("describe-video")
     if not agent:
         return ""
@@ -113,10 +135,7 @@ async def describe_video(db, user_id, message_id, data, group_id=None) -> str:
         "max_tokens": 400,
         "messages": [
             {"role": "system", "content": agent.prompt},
-            {"role": "user", "content": [
-                {"type": "text", "text": "Descreva este vídeo para busca semântica."},
-                {"type": "video_url", "video_url": {"url": "data:video/mp4;base64," + base64.b64encode(video).decode()}},
-            ]},
+            {"role": "user", "content": content},
         ],
     }
     apply_prompt_setting(payload, agent)
@@ -125,7 +144,7 @@ async def describe_video(db, user_id, message_id, data, group_id=None) -> str:
     usage = response.get("usage", {})
     await InteractionRepository(Interaction, db).create_interaction(
         model_id=model.id, user_id=user_id, group_id=group_id, agent_id=agent.id,
-        user_prompt=f"Describe video: {message_id}", response=description,
+        user_prompt=f"Describe {kind}: {message_id}", response=description,
         input_tokens=usage.get("prompt_tokens", 0), output_tokens=usage.get("completion_tokens", 0),
     )
     return description

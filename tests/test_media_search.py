@@ -9,6 +9,7 @@ from sqlalchemy.dialects import postgresql
 
 from services import media_search as search
 from services.media_delivery import deliver_media
+from services.message_context import verifiy_media
 from services.mcp_runtime import complete_with_mcp
 
 
@@ -78,6 +79,29 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
             if "content.message" in sql:
                 self.assertIn("group_id IS NULL", sql)
 
+    async def test_named_sticker_returns_relevant_options_and_drops_weak_neighbors(self):
+        phrase = "cacete esse velho ainda joga"
+        exact, alternate, unrelated = (media(identifier, "sticker") for identifier in (1, 2, 3))
+        exact.description = phrase
+        alternate.description = "Meme com a frase cacete esse velho ainda joga, em outro recorte."
+        unrelated.description = "Um cachorro estirado no sofá."
+        db = SimpleNamespace(execute=AsyncMock(side_effect=[
+            rows([]), rows([(exact, ""), (alternate, ""), (unrelated, "")]),
+            rows([]), rows([(exact, .80), (alternate, .77), (unrelated, .54)]),
+        ]))
+        with patch.object(search, "generate_text_embeddings", new=AsyncMock(return_value=[.1] * 2560)):
+            result = await search.search_media(db, {"query": phrase, "media_type": "sticker"}, user_id=3)
+        self.assertEqual({item["media_id"] for item in result["results"]}, {1, 2})
+        self.assertTrue(all(item["send_action"] == "send_image" for item in result["results"]))
+
+    async def test_weak_match_alone_is_not_returned(self):
+        sticker = media(kind="sticker")
+        db = SimpleNamespace(execute=AsyncMock(side_effect=[rows([]), rows([(sticker, .58)])]))
+        with patch.object(search, "generate_text_embeddings", new=AsyncMock(return_value=[.1] * 2560)):
+            result = await search.search_media(db, {"query": "cacete esse velho ainda joga", "media_type": "sticker",
+                                                    "mode": "semantic"}, user_id=3)
+        self.assertEqual(result["results"], [])
+
     async def test_model_cannot_override_scope_or_increase_limit(self):
         for arguments in ({"query": "x", "group_id": 99}, {"query": "x", "limit": 100}, {"query": ""}):
             with self.assertRaises(ValidationError):
@@ -105,6 +129,15 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DeliveryTests(unittest.IsolatedAsyncioTestCase):
+    def test_document_context_carries_filename_and_caption(self):
+        context = verifiy_media({"data": {
+            "key": {"id": "document-id"}, "messageType": "documentMessage",
+            "message": {"conversation": "Segue a ata", "documentMessage": {"fileName": "ata.pdf"}},
+        }})
+        self.assertEqual(context, {
+            "document_message": "document-id", "document_name": "ata.pdf", "text_message": "Segue a ata",
+        })
+
     async def test_correct_sender_for_each_kind(self):
         for kind in ("audio", "image", "video"):
             with (
@@ -129,6 +162,20 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                     await deliver_media(Mock(), remote_id="user", user_id=3, group_id=None,
                                         action_type="send_audio", parameters={"media_id": 1})
                 storage.assert_not_called()
+
+    async def test_document_is_sent_with_original_filename_and_mime_type(self):
+        document = media(kind="document")
+        document.name = "Ata da reunião.pdf"
+        with (
+            patch("services.media_delivery.resolve_media", new=AsyncMock(return_value=document)),
+            patch("services.media_delivery.S3Client") as storage,
+            patch("services.media_delivery.send_file", new=AsyncMock()) as send,
+        ):
+            storage.return_value.connect = AsyncMock()
+            storage.return_value.get_image_base64 = AsyncMock(return_value="base64")
+            await deliver_media(Mock(), remote_id="chat", user_id=3, group_id=None,
+                                action_type="send_document", parameters={"media_id": 1})
+        send.assert_awaited_once_with("chat", "/api/sendFile", "base64", "Ata da reunião.pdf", "application/pdf", None)
 
 
 class AudioBackfillTests(unittest.IsolatedAsyncioTestCase):
@@ -178,3 +225,49 @@ class NativeToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool.call_args.kwargs, {"user_id": 3, "group_id": 7})
         self.assertEqual(seen[1]["messages"][-1]["role"], "tool")
         self.assertEqual(json.loads(result["choices"][0]["message"]["content"])["actions"][0]["action"], "send_audio")
+
+    async def test_empty_search_cannot_fall_back_to_a_recent_attachment(self):
+        def reply(action):
+            return {"choices": [{"message": {"content": json.dumps({"reasoning": "", "actions": [action]})}}]}
+
+        completion = AsyncMock(side_effect=[
+            {"choices": [{"message": {"tool_calls": [{"id": "find", "function": {
+                "name": "search_media", "arguments": '{"query":"cacete esse velho ainda joga","media_type":"sticker"}',
+            }}]}}]},
+            reply({"action": "send_image", "parameters": {"message_id": 32}}),
+            reply({"action": "message", "content": "Essa figurinha específica não apareceu."}),
+        ])
+        with (
+            patch("services.mcp_runtime.available_bindings", new=AsyncMock(return_value=({}, []))),
+            patch("services.mcp_runtime.search_media", new=AsyncMock(return_value={"results": []})),
+        ):
+            result = await complete_with_mcp({"messages": []}, Mock(), user_id=3, group_id=7, message_id=40,
+                                             completion=completion, record_response=AsyncMock())
+        actions = json.loads(result["choices"][0]["message"]["content"])["actions"]
+        self.assertEqual(actions, [{"action": "message", "content": "Essa figurinha específica não apareceu."}])
+        self.assertEqual(completion.await_count, 3)
+
+    async def test_preserves_the_agents_intro_and_sends_distinct_verified_options(self):
+        intro = {"action": "message", "content": "Achei duas versões desse arquivo."}
+        options = [{"action": "send_document", "parameters": {"media_id": identifier, "media_source": "conversation"}}
+                   for identifier in (1, 2)]
+        response = {"choices": [{"message": {"content": json.dumps({
+            "reasoning": "two matches", "actions": [intro, options[0], options[0], options[1]],
+        })}}]}
+        completion = AsyncMock(side_effect=[
+            {"choices": [{"message": {"tool_calls": [{"id": "find", "function": {
+                "name": "search_media", "arguments": '{"query":"ata","media_type":"document"}',
+            }}]}}]},
+            response,
+        ])
+        with (
+            patch("services.mcp_runtime.available_bindings", new=AsyncMock(return_value=({}, []))),
+            patch("services.mcp_runtime.search_media", new=AsyncMock(return_value={"results": [
+                {"media_id": identifier, "media_source": "conversation", "type": "document"} for identifier in (1, 2)
+            ]})),
+        ):
+            result = await complete_with_mcp({"messages": []}, Mock(), user_id=3, group_id=7, message_id=40,
+                                             completion=completion, record_response=AsyncMock())
+        actions = json.loads(result["choices"][0]["message"]["content"])["actions"]
+        self.assertEqual(actions[0]["content"], intro["content"])
+        self.assertEqual(actions[1:], options)

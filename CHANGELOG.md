@@ -2,6 +2,24 @@
 
 Este documento reúne as notas de cada versão do Gork. O formato está no [guia de versões](docs/releases.md).
 
+## [0.4.0] - 2026-12-13
+
+### Adicionado
+
+- A busca na web envia imagens como anexos no WhatsApp e inclui a fonte na legenda. Para memes e cenas específicas, o Gork confere os detalhes visíveis e o texto das imagens candidatas.
+- O Gork encontra vídeos no YouTube por descrição e apresenta os links dos resultados.
+- Documentos do WhatsApp passam a ser arquivados e podem ser encontrados pelo nome ou pela legenda.
+- Novas figurinhas estáticas recebem descrições que incluem o texto legível para facilitar a busca.
+
+### Alterado
+
+- As buscas de mídia e as pesquisas na web compartilham um aviso escrito pelo agente e enviado uma vez antes da primeira busca. O agente pode refinar a consulta a partir dos resultados.
+- A busca de mídias armazenadas filtra candidatos pouco relevantes e pode apresentar até três opções.
+
+### Corrigido
+
+- Uma busca sem resultado confiável deixa de encaminhar um anexo recente do histórico como se fosse a mídia pedida.
+
 ## [0.3.0] - 2026-12-12
 
 ### Adicionado
@@ -12,11 +30,11 @@ Este documento reúne as notas de cada versão do Gork. O formato está no [guia
 
 ### Alterado
 
-- Os comandos aceitam maiúsculas e minúsculas e corrigem erros de digitação próximos, com prioridade para a grafia exata.
+- Os comandos corrigem erros de digitação próximos, com prioridade para a grafia exata.
 
 ### Corrigido
 
-- O nome de `!sticker` é removido da legenda mesmo quando é digitado com capitalização mista ou corrigido automaticamente.
+- `!sticker` funciona com capitalização mista, como `!sTicKer`, e o comando é removido da legenda mesmo quando é corrigido automaticamente.
 - `!sticker :tweet` usa a foto de perfil do autor fornecida pelo X.
 
 ## [0.2.1] - 2026-11-29

@@ -13,7 +13,7 @@ def _empty_gork_response(reasoning: str = "") -> Dict[str, Any]:
     }
 
 
-async def parse_gork_response(llm_output: str) -> Dict[str, Any]:
+async def parse_gork_response(llm_output: str, *, log_errors: bool = True) -> Dict[str, Any]:
     """
     Parse and validate Gork's JSON response.
 
@@ -82,15 +82,18 @@ async def parse_gork_response(llm_output: str) -> Dict[str, Any]:
             _validate_gork_structure(parsed)
             return parsed
         except json.JSONDecodeError as error:
-            await _log_parse_attempt_error("JsonDecodeError", attempt, candidate, error)
+            if log_errors:
+                await _log_parse_attempt_error("JsonDecodeError", attempt, candidate, error)
             continue
         except ValueError as error:
             # Structure is wrong, but JSON is valid - might be partially correct
-            await _log_parse_attempt_error("ValidationError", attempt, candidate, error)
+            if log_errors:
+                await _log_parse_attempt_error("ValidationError", attempt, candidate, error)
             continue
 
     # If all candidates fail, log and raise
-    await logger.error("GorkParser", "ParseFailed", "No valid JSON response")
+    if log_errors:
+        await logger.error("GorkParser", "ParseFailed", "No valid JSON response")
     raise ValueError("Failed to parse valid Gork JSON response")
 
 
@@ -404,7 +407,7 @@ def _validate_action_type(action_type: str, action: Dict, idx: int) -> None:
     elif action_type in [
         "sticker", "generate_sticker", "audio", "picture", "image", "video", "describe",
         "search", "web_search", "transcribe", "remember", "twitter", "instagram",
-        "gallery", "favorite", "send_audio", "send_image", "send_video"
+        "gallery", "favorite", "send_audio", "send_image", "send_public_image", "send_video", "send_document"
     ]:
         # These actions may have parameters
         if "parameters" in action and not isinstance(action["parameters"], dict):

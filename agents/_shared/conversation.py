@@ -390,7 +390,7 @@ async def conversation_agent(
         f"Calling completions API with model {model.openrouter_id}. Prompt chars: {len(system_prompt)}. User msg: '{current_message}'"
     )
 
-    from services.mcp_runtime import complete_with_mcp
+    from services.mcp_runtime import complete_with_mcp, media_selection_failure, validate_media_actions
 
     async def record_response(req):
         message = req["choices"][0]["message"]
@@ -403,12 +403,17 @@ async def conversation_agent(
             system_behavior=system_prompt, actual_cost=req["usage"].get("cost"),
         )
 
+    attached_message_ids = {last_message.quoted_message_id} - {None}
+    if last_message.media_id:
+        attached_message_ids.add(last_message.id)
     if prompt_disabled(agent):
         req = await completions(payload_term_formatter)
         await record_response(req)
+        req = await validate_media_actions(req, (), attached_message_ids) or media_selection_failure(req)
     else:
         req = await complete_with_mcp(
             payload_term_formatter, db, user_id=user_id, group_id=group_id,
             message_id=last_message_id, completion=completions, record_response=record_response,
+            attached_message_ids=attached_message_ids,
         )
     return req["choices"][0]["message"]["content"]

@@ -2,14 +2,15 @@
 
 ## Automatic descriptions and semantic search
 
-New videos, GIFs received as images or videos, and animated WebP stickers get a
+New videos, GIFs received as images or videos, and stickers get a
 Portuguese description through the `describe-video` agent, using
 `google/gemini-2.5-flash-lite`. Descriptions and their embeddings are stored in
 `content.media.description` and `description_embedding`, so the existing semantic
 gallery search can find them. Exact duplicate files reuse the existing record.
-Existing media are not backfilled.
+New static stickers are sent as a single image, with an instruction to copy any
+legible text verbatim for search. Existing media are not backfilled.
 
-Only media lasting at most **60 seconds** (inclusive) and at most **20 MiB** are
+Only videos and animations lasting at most **60 seconds** (inclusive) and at most **20 MiB** are
 submitted. Longer media, unknown durations, and processing/provider failures still
 allow the original file to be saved, without a new description. GIF/WebP duration
 is one play of the animation, ignoring infinite looping. FFmpeg/FFprobe must be
@@ -34,27 +35,46 @@ Sources: [OpenRouter pricing](https://openrouter.ai/google/gemini-2.5-flash-lite
 ## Finding and forwarding stored media
 
 Conversation agents have a native `search_media` tool with `query`, optional
-`media_type` (`audio`, `image`, `video`, `sticker`), `mode` (`hybrid`, `semantic`,
+`media_type` (`audio`, `image`, `video`, `sticker`, `document`), `mode` (`hybrid`, `semantic`,
 `text`) and `limit` (1–10). Hybrid search merges cosine similarity of stored
 descriptions with accent-insensitive character similarity over names,
 descriptions and audio transcripts. Text matching runs after decryption in the
 application, since encrypted fields cannot use SQL trigram matching. It remains
 available when embeddings are unavailable. Scores are relevance signals, not
-probabilities. The agent must assess the actual description and clarify weak or
-ambiguous matches rather than forwarding an unrelated file.
+probabilities. The tool requires 0.75 text similarity or 0.72 cosine similarity
+and returns candidates within 0.15 of the best result. Documents are searchable
+by filename and message caption.
 
 Search covers the shared library and the current conversation only. Group
 attachments never appear in DM searches, and one group's attachments cannot be
 retrieved from another group. Deleted messages are excluded. Results contain
 IDs, source, type, description and scores; storage paths are not exposed.
 
-To send a result, the agent emits `send_audio`, `send_image` or `send_video` with
-`{"media_id": 123, "media_source": "library|conversation"}`. To forward an
-attachment explicitly selected or quoted by the user, it can instead pass
-`{"message_id": 123}`. IDs refer to database message IDs shown in context. The
-application checks scope and type again before downloading or sending. Stickers
-use `send_image` and retain sticker delivery. Legacy `media_id`-only actions still
-refer to the shared library.
+To send results, the agent copies each result's `send_action`, `media_id` and
+`media_source`. It can offer up to three distinct files and introduce them in its
+own words. `message_id` is reserved for an attachment in or quoted by the current
+request. The application verifies search provenance, scope and type before
+delivery. An empty search can lead to a clarification or a response explaining
+that no matching file was found.
+
+The first media or web search sends one short progress message written by the
+agent. Additional searches in the same request reuse that notice and can build
+on the results already found.
+
+### Finding public images and YouTube videos
+
+Ask by description, for example “Procure imagens na internet de uma cidade
+costeira ao pôr do sol” or “Ache vídeos no YouTube sobre como consertar uma
+bicicleta”. Gork sends images as WhatsApp attachments with their source in the
+caption and presents YouTube results as links. For a specific meme, pose, actor
+or scene, the configured vision model checks candidate images against the request.
+Gork can refine the search when the scene or quoted text cannot be confirmed.
+These searches share the same progress notice
+and access restrictions as web research.
+
+Image search can run anonymously and uses `FIRECRAWL_KEY` when configured. YouTube search
+uses the `yt-dlp` dependency to look up video metadata. Use `!youtube <link>`
+after choosing a video to request a download.
 
 Startup migrations add descriptions and embeddings to `content.sup_media`.
 Asset initialization copies descriptions from `assets/metadata.yaml`, generating
