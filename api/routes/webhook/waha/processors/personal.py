@@ -95,6 +95,13 @@ async def process_private_message(
             group_id=None,
         )
         media_id = media.id if media else None
+    elif context.get("document_message"):
+        media = await save_media_if_new(
+            db=db, user_id=user.id, message_id=message_id,
+            media_message_id=context["document_message"], media_type="document",
+            media_name=context.get("document_name"),
+        )
+        media_id = media.id if media else None
     else:
         media_id = None
 

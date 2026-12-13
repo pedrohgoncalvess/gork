@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import mimetypes
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Optional
@@ -41,6 +42,8 @@ def _content_type(media_type: str, extension: str) -> str:
     if media_type == "image" and extension in {"png", "gif", "webp", "jpeg", "jpg"}:
         normalized = "jpeg" if extension == "jpg" else extension
         return f"image/{normalized}"
+    if media_type == "document":
+        return mimetypes.guess_type(f"document.{extension}")[0] or default_content_type
     return default_content_type
 
 
@@ -57,10 +60,10 @@ async def save_media_if_new(
         media_base64: Optional[str] = None,
         media_name: Optional[str] = None,
 ) -> Media | None:
+    name = media_name
     if not media_base64:
-        media_base64, name = await download_media(media_message_id)
-    else:
-        name = media_name
+        media_base64, downloaded_name = await download_media(media_message_id)
+        name = name or downloaded_name
 
     if not media_base64:
         return None

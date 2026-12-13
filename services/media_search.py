@@ -21,7 +21,7 @@ from log import logger
 TOOL_NAME = "search_media"
 SEND_ACTION_BY_TYPE = {
     "audio": "send_audio", "image": "send_image", "sticker": "send_image",
-    "video": "send_video",
+    "video": "send_video", "document": "send_document",
 }
 MEDIA_SEND_ACTIONS = frozenset(SEND_ACTION_BY_TYPE.values())
 MIN_TEXT_SIMILARITY = 0.75
@@ -30,7 +30,7 @@ MAX_SCORE_GAP = 0.15
 MAX_MEDIA_OPTIONS = 3
 TOOL_DEFINITION = {"type": "function", "function": {
     "name": TOOL_NAME,
-    "description": "Find relevant stored audio, images, videos and stickers by meaning or text. Searches the shared library and the current conversation. An empty list means no match met the relevance threshold. Use the returned send_action, media_id and media_source to deliver options.",
+    "description": "Find relevant stored audio, images, videos, stickers and documents by meaning or text. Searches the shared library and the current conversation. An empty list means no match met the relevance threshold. Use the returned send_action, media_id and media_source to deliver options.",
     "parameters": {"type": "object", "properties": {
         "query": {"type": "string", "minLength": 1, "maxLength": 500},
         "media_type": {"type": "string", "enum": list(SEND_ACTION_BY_TYPE)},

@@ -2,6 +2,7 @@
 import mimetypes
 
 from external.waha import send_audio, send_image, send_video, send_sticker, send_animated_sticker
+from external.waha.media import send_file
 from s3 import S3Client
 from services.media_search import SEND_ACTION_BY_TYPE, resolve_media
 
@@ -22,6 +23,10 @@ async def deliver_media(db, *, remote_id, user_id, group_id, action_type, parame
         return await send_audio(remote_id, data, quoted_message_id)
     if media.type == "video":
         return await send_video(remote_id, data, quoted_message_id)
+    if media.type == "document":
+        filename = media.name or "documento"
+        mimetype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        return await send_file(remote_id, "/api/sendFile", data, filename, mimetype, quoted_message_id)
     if media.type == "sticker":
         from agents.describe_video.agent import is_animation
         import base64

@@ -646,7 +646,7 @@ async def _dispatch_action(
         await send_audio(remote_id, audio_b64, db_message.message_id)
         return True
 
-    elif action_type in ("send_audio", "send_video", "send_image"):
+    elif action_type in ("send_audio", "send_video", "send_image", "send_document"):
         from services.media_delivery import deliver_media
         try:
             source_message_id = _optional_int_param(params, "message_id")

@@ -35,14 +35,15 @@ Sources: [OpenRouter pricing](https://openrouter.ai/google/gemini-2.5-flash-lite
 ## Finding and forwarding stored media
 
 Conversation agents have a native `search_media` tool with `query`, optional
-`media_type` (`audio`, `image`, `video`, `sticker`), `mode` (`hybrid`, `semantic`,
+`media_type` (`audio`, `image`, `video`, `sticker`, `document`), `mode` (`hybrid`, `semantic`,
 `text`) and `limit` (1–10). Hybrid search merges cosine similarity of stored
 descriptions with accent-insensitive character similarity over names,
 descriptions and audio transcripts. Text matching runs after decryption in the
 application, since encrypted fields cannot use SQL trigram matching. It remains
 available when embeddings are unavailable. Scores are relevance signals, not
 probabilities. The tool requires 0.75 text similarity or 0.72 cosine similarity
-and returns candidates within 0.15 of the best result.
+and returns candidates within 0.15 of the best result. Documents are searchable
+by filename and message caption.
 
 Search covers the shared library and the current conversation only. Group
 attachments never appear in DM searches, and one group's attachments cannot be

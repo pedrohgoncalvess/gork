@@ -151,6 +151,13 @@ async def process_group_message(
             group_id=group.id,
         )
         media_id = media_message.id if media_message else None
+    elif context_message.get("document_message"):
+        media_message = await save_media_if_new(
+            db=db, user_id=user.id, message_id=message_id,
+            media_message_id=context_message["document_message"], media_type="document",
+            group_id=group.id, media_name=context_message.get("document_name"),
+        )
+        media_id = media_message.id if media_message else None
     else:
         media_id = None
 
