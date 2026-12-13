@@ -12,11 +12,11 @@ Este documento reúne as notas de cada versão do Gork. O formato está no [guia
 
 ### Alterado
 
-- Os comandos aceitam maiúsculas e minúsculas e corrigem erros de digitação próximos, com prioridade para a grafia exata.
+- Os comandos corrigem erros de digitação próximos, com prioridade para a grafia exata.
 
 ### Corrigido
 
-- O nome de `!sticker` é removido da legenda mesmo quando é digitado com capitalização mista ou corrigido automaticamente.
+- `!sticker` funciona com capitalização mista, como `!sTicKer`, e o comando é removido da legenda mesmo quando é corrigido automaticamente.
 - `!sticker :tweet` usa a foto de perfil do autor fornecida pelo X.
 
 ## [0.2.1] - 2026-11-29
