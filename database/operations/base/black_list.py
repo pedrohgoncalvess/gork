@@ -44,6 +44,7 @@ class BlackListRepository(BaseRepository[BlackList]):
             "message": "interaction",
             "send_audio": "audio",
             "send_image": "image",
+            "send_public_image": "image",
             "send_video": "video",
             "web_search": "search",
             "generate_sticker": "image",

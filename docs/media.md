@@ -61,6 +61,21 @@ The first media or web search sends one short progress message written by the
 agent. Additional searches in the same request reuse that notice and can build
 on the results already found.
 
+### Finding public images and YouTube videos
+
+Ask by description, for example “Procure imagens na internet de uma cidade
+costeira ao pôr do sol” or “Ache vídeos no YouTube sobre como consertar uma
+bicicleta”. Gork sends images as WhatsApp attachments with their source in the
+caption and presents YouTube results as links. For a specific meme, pose, actor
+or scene, the configured vision model checks candidate images against the request.
+Gork can refine the search when the scene or quoted text cannot be confirmed.
+These searches share the same progress notice
+and access restrictions as web research.
+
+Image search can run anonymously and uses `FIRECRAWL_KEY` when configured. YouTube search
+uses the `yt-dlp` dependency to look up video metadata. Use `!youtube <link>`
+after choosing a video to request a download.
+
 Startup migrations add descriptions and embeddings to `content.sup_media`.
 Asset initialization copies descriptions from `assets/metadata.yaml`, generating
 embeddings only when descriptions changed or the vector is missing. New incoming

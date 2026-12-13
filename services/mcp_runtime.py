@@ -17,6 +17,11 @@ from services.media_search import (
     INSTRUCTION as MEDIA_INSTRUCTION, MAX_MEDIA_OPTIONS, MEDIA_SEND_ACTIONS,
     SEND_ACTION_BY_TYPE, search_media,
 )
+from services.public_media_search import (
+    TOOL_NAME as PUBLIC_MEDIA_TOOL_NAME, TOOL_DEFINITION as PUBLIC_MEDIA_TOOL_DEFINITION,
+    INSTRUCTION as PUBLIC_MEDIA_INSTRUCTION, search_public_media,
+)
+from services.public_image_delivery import SEND_PUBLIC_IMAGE, is_public_image_selection
 from services.search_progress import SearchProgressRequired
 
 
@@ -137,12 +142,17 @@ async def validate_media_actions(response, candidates, attached_message_ids):
     actions, sent = [], set()
     for action in parsed["actions"]:
         action_type = action["action"]
-        if action_type not in MEDIA_SEND_ACTIONS:
+        if action_type not in MEDIA_SEND_ACTIONS and action_type != SEND_PUBLIC_IMAGE:
             actions.append(action)
             continue
         params = action.get("parameters") or {}
         message_id, media_id = params.get("message_id"), params.get("media_id")
-        if message_id is not None:
+        if action_type == SEND_PUBLIC_IMAGE:
+            image_id = params.get("image_id")
+            if not is_public_image_selection(image_id):
+                return None
+            selection = ("public_image", image_id)
+        elif message_id is not None:
             if type(message_id) is not int or message_id not in attached_message_ids or media_id is not None:
                 return None
             selection = ("attachment", message_id)
@@ -182,12 +192,14 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
         **bindings,
         TOOL_NAME: {"definition": TOOL_DEFINITION, "local": True},
         MEDIA_TOOL_NAME: {"definition": MEDIA_TOOL_DEFINITION, "media_search": True},
+        PUBLIC_MEDIA_TOOL_NAME: {"definition": PUBLIC_MEDIA_TOOL_DEFINITION, "public_media_search": True},
     }
     request = deepcopy(payload)
     request["messages"].insert(1, {"role": "system", "content": INSTRUCTION})
     request["messages"].insert(1, {"role": "system", "content": MEDIA_INSTRUCTION})
+    request["messages"].insert(1, {"role": "system", "content": PUBLIC_MEDIA_INSTRUCTION})
     request["messages"].insert(1, {"role": "system", "content": (
-        "For the first search_media tool call or web_search action in a request, provide progress_message "
+        "For the first search_media or search_public_media tool call or web_search action in a request, provide progress_message "
         "in the arguments or parameters. Write one brief sentence in the user's language about what you will look for. "
         "Use this field for the search notice. Other message actions may convey useful information. "
         "Use the results before deciding your next search or answer. Subsequent searches share the same notice."
@@ -225,7 +237,7 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
                 retried_media_selection = True
                 request["messages"].insert(1, {"role": "system", "content": (
                     "Your media selection was rejected. Search for the requested media and use only IDs and actions "
-                    "returned by search_media in this turn, or an attachment in the current request. "
+                    "returned by search_media or search_public_media in this turn, or an attachment in the current request. "
                     "If there is no strong match, explain that in your own words without sending any file."
                 )})
                 continue
@@ -251,22 +263,26 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
                     if not isinstance(arguments, dict):
                         raise ValueError("Expected object")
                     cache_arguments = arguments
-                    if binding.get("media_search"):
+                    is_stored_search = binding.get("media_search")
+                    is_media_search = is_stored_search or binding.get("public_media_search")
+                    if is_media_search:
                         cache_arguments = {key: value for key, value in arguments.items() if key != "progress_message"}
                     key = alias + json.dumps(cache_arguments, sort_keys=True)
                     if key not in cache:
                         started = time.monotonic()
                         try:
                             async with asyncio.timeout(MAX_TOOL_SECONDS - elapsed):
-                                if binding.get("media_search"):
+                                if is_media_search:
                                     try:
-                                        result = await search_media(
+                                        search = search_media if is_stored_search else search_public_media
+                                        result = await search(
                                             db, arguments, user_id=user_id, group_id=group_id,
                                         )
-                                        media_candidates.update(
-                                            (item["media_source"], item["media_id"], SEND_ACTION_BY_TYPE[item["type"]])
-                                            for item in result["results"]
-                                        )
+                                        if is_stored_search:
+                                            media_candidates.update(
+                                                (item["media_source"], item["media_id"], SEND_ACTION_BY_TYPE[item["type"]])
+                                                for item in result["results"]
+                                            )
                                         cache[key] = json.dumps(result, ensure_ascii=False)
                                     except SearchProgressRequired as error:
                                         output = json.dumps({"is_error": True, "error": str(error)})

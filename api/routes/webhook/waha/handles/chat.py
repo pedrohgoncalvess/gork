@@ -157,12 +157,13 @@ async def handle_conversation_agent(
         )
         return
 
+    from services.public_image_delivery import public_image_turn
     from services.search_progress import search_progress
 
     async def send_progress(content: str) -> None:
         await send_message(remote_id, content, db_message.message_id, simulate_typing=False)
 
-    with search_progress(send_progress):
+    with search_progress(send_progress), public_image_turn():
         raw_response = await conversation_agent(
             db=db,
             user_id=user.id,
@@ -650,6 +651,16 @@ async def _dispatch_action(
             )
             return True
         await send_audio(remote_id, audio_b64, db_message.message_id)
+        return True
+
+    elif action_type == "send_public_image":
+        from services.public_image_delivery import deliver_public_image
+
+        try:
+            await deliver_public_image(remote_id, params.get("image_id"), params.get("caption", ""))
+        except Exception as error:
+            await logger.warning("ConversationHandle", "PublicImageDelivery", type(error).__name__)
+            await send_message(remote_id, "Não consegui enviar essa imagem da fonte original.", db_message.message_id)
         return True
 
     elif action_type in ("send_audio", "send_video", "send_image", "send_document"):

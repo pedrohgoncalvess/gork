@@ -43,6 +43,7 @@
               "send_audio",
               "send_video",
               "send_image",
+              "send_public_image",
               "send_document",
               "audio",
               "sticker",
@@ -63,7 +64,7 @@
               "favorite",
               "gallery"
             ],
-            "description": "Action type: message, send_audio, send_video, send_image, send_document, audio, sticker, generate_sticker, picture, image, video, describe, web_search, transcribe, remember, twitter, instagram, resume, help, model, usage, favorite, gallery"
+            "description": "Action type: message, send_audio, send_video, send_image, send_public_image, send_document, audio, sticker, generate_sticker, picture, image, video, describe, web_search, transcribe, remember, twitter, instagram, resume, help, model, usage, favorite, gallery"
           },
           "content": {
             "type": "string",
@@ -78,6 +79,7 @@
           "parameters": {
             "type": "object",
             "properties": {
+              "image_id": {"type": "integer", "minimum": 1, "description": "ID returned by search_public_media for send_public_image."},
               "progress_message": {"type": "string", "minLength": 1, "maxLength": 180, "description": "Brief notice written for the user before the first search in this request."}
             },
             "description": "Action parameters. Structure varies by action type. For usage: optional user (partial group user name), when (e.g. 7d, 3w, 2m), and granularity (d/day, w/week, m/month)."

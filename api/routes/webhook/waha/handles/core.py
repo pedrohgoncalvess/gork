@@ -22,7 +22,7 @@ COMMANDS = [
         (":voice", "Voz do catálogo. Ex: !audio :voice=bolsonaro Olá, tá ok? Sem o parâmetro, usa a voz padrão.", []),
     ]),
     ("!resume", "Faz um resumo das últimas 30 mensagens. _[Ignora o restante da mensagem]_", "utility", []),
-    ("!search", "Faz uma pesquisa por termo na internet e retorna um resumo.", "search", []),
+    ("!search", "Pesquisa na internet. Peça um resumo, imagens da web ou vídeos do YouTube por descrição.", "search", []),
     ("!model", "Mostra o modelo sendo utilizado.", "search", []),
     ("!picture", "Envia a foto dos usuários mencionados", "image", []),
     ("!deactivate", "Deixa a foto em preto e branco com o rodapé Deactivated account. Responda a uma foto ou use !deactivate @usuário. Sem foto ou menção, usa uma foto aleatória.", "image", []),
