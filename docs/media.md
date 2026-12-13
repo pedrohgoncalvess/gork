@@ -2,14 +2,15 @@
 
 ## Automatic descriptions and semantic search
 
-New videos, GIFs received as images or videos, and animated WebP stickers get a
+New videos, GIFs received as images or videos, and stickers get a
 Portuguese description through the `describe-video` agent, using
 `google/gemini-2.5-flash-lite`. Descriptions and their embeddings are stored in
 `content.media.description` and `description_embedding`, so the existing semantic
 gallery search can find them. Exact duplicate files reuse the existing record.
-Existing media are not backfilled.
+New static stickers are sent as a single image, with an instruction to copy any
+legible text verbatim for search. Existing media are not backfilled.
 
-Only media lasting at most **60 seconds** (inclusive) and at most **20 MiB** are
+Only videos and animations lasting at most **60 seconds** (inclusive) and at most **20 MiB** are
 submitted. Longer media, unknown durations, and processing/provider failures still
 allow the original file to be saved, without a new description. GIF/WebP duration
 is one play of the animation, ignoring infinite looping. FFmpeg/FFprobe must be
@@ -40,21 +41,20 @@ descriptions with accent-insensitive character similarity over names,
 descriptions and audio transcripts. Text matching runs after decryption in the
 application, since encrypted fields cannot use SQL trigram matching. It remains
 available when embeddings are unavailable. Scores are relevance signals, not
-probabilities. The agent must assess the actual description and clarify weak or
-ambiguous matches rather than forwarding an unrelated file.
+probabilities. The tool requires 0.75 text similarity or 0.72 cosine similarity
+and returns candidates within 0.15 of the best result.
 
 Search covers the shared library and the current conversation only. Group
 attachments never appear in DM searches, and one group's attachments cannot be
 retrieved from another group. Deleted messages are excluded. Results contain
 IDs, source, type, description and scores; storage paths are not exposed.
 
-To send a result, the agent emits `send_audio`, `send_image` or `send_video` with
-`{"media_id": 123, "media_source": "library|conversation"}`. To forward an
-attachment explicitly selected or quoted by the user, it can instead pass
-`{"message_id": 123}`. IDs refer to database message IDs shown in context. The
-application checks scope and type again before downloading or sending. Stickers
-use `send_image` and retain sticker delivery. Legacy `media_id`-only actions still
-refer to the shared library.
+To send results, the agent copies each result's `send_action`, `media_id` and
+`media_source`. It can offer up to three distinct files and introduce them in its
+own words. `message_id` is reserved for an attachment in or quoted by the current
+request. The application verifies search provenance, scope and type before
+delivery. An empty search can lead to a clarification or a response explaining
+that no matching file was found.
 
 Startup migrations add descriptions and embeddings to `content.sup_media`.
 Asset initialization copies descriptions from `assets/metadata.yaml`, generating

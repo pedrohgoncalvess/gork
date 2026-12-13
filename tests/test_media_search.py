@@ -78,6 +78,29 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
             if "content.message" in sql:
                 self.assertIn("group_id IS NULL", sql)
 
+    async def test_named_sticker_returns_relevant_options_and_drops_weak_neighbors(self):
+        phrase = "cacete esse velho ainda joga"
+        exact, alternate, unrelated = (media(identifier, "sticker") for identifier in (1, 2, 3))
+        exact.description = phrase
+        alternate.description = "Meme com a frase cacete esse velho ainda joga, em outro recorte."
+        unrelated.description = "Um cachorro estirado no sofá."
+        db = SimpleNamespace(execute=AsyncMock(side_effect=[
+            rows([]), rows([(exact, ""), (alternate, ""), (unrelated, "")]),
+            rows([]), rows([(exact, .80), (alternate, .77), (unrelated, .54)]),
+        ]))
+        with patch.object(search, "generate_text_embeddings", new=AsyncMock(return_value=[.1] * 2560)):
+            result = await search.search_media(db, {"query": phrase, "media_type": "sticker"}, user_id=3)
+        self.assertEqual({item["media_id"] for item in result["results"]}, {1, 2})
+        self.assertTrue(all(item["send_action"] == "send_image" for item in result["results"]))
+
+    async def test_weak_match_alone_is_not_returned(self):
+        sticker = media(kind="sticker")
+        db = SimpleNamespace(execute=AsyncMock(side_effect=[rows([]), rows([(sticker, .58)])]))
+        with patch.object(search, "generate_text_embeddings", new=AsyncMock(return_value=[.1] * 2560)):
+            result = await search.search_media(db, {"query": "cacete esse velho ainda joga", "media_type": "sticker",
+                                                    "mode": "semantic"}, user_id=3)
+        self.assertEqual(result["results"], [])
+
     async def test_model_cannot_override_scope_or_increase_limit(self):
         for arguments in ({"query": "x", "group_id": 99}, {"query": "x", "limit": 100}, {"query": ""}):
             with self.assertRaises(ValidationError):
@@ -130,7 +153,6 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                                         action_type="send_audio", parameters={"media_id": 1})
                 storage.assert_not_called()
 
-
 class AudioBackfillTests(unittest.IsolatedAsyncioTestCase):
     async def test_old_transcripts_indexed_in_a_single_batch(self):
         db = SimpleNamespace(execute=AsyncMock(return_value=rows([(1, 11, "bruh"), (2, 12, "get out")])))
@@ -178,3 +200,24 @@ class NativeToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool.call_args.kwargs, {"user_id": 3, "group_id": 7})
         self.assertEqual(seen[1]["messages"][-1]["role"], "tool")
         self.assertEqual(json.loads(result["choices"][0]["message"]["content"])["actions"][0]["action"], "send_audio")
+
+    async def test_empty_search_cannot_fall_back_to_a_recent_attachment(self):
+        def reply(action):
+            return {"choices": [{"message": {"content": json.dumps({"reasoning": "", "actions": [action]})}}]}
+
+        completion = AsyncMock(side_effect=[
+            {"choices": [{"message": {"tool_calls": [{"id": "find", "function": {
+                "name": "search_media", "arguments": '{"query":"cacete esse velho ainda joga","media_type":"sticker"}',
+            }}]}}]},
+            reply({"action": "send_image", "parameters": {"message_id": 32}}),
+            reply({"action": "message", "content": "Essa figurinha específica não apareceu."}),
+        ])
+        with (
+            patch("services.mcp_runtime.available_bindings", new=AsyncMock(return_value=({}, []))),
+            patch("services.mcp_runtime.search_media", new=AsyncMock(return_value={"results": []})),
+        ):
+            result = await complete_with_mcp({"messages": []}, Mock(), user_id=3, group_id=7, message_id=40,
+                                             completion=completion, record_response=AsyncMock())
+        actions = json.loads(result["choices"][0]["message"]["content"])["actions"]
+        self.assertEqual(actions, [{"action": "message", "content": "Essa figurinha específica não apareceu."}])
+        self.assertEqual(completion.await_count, 3)

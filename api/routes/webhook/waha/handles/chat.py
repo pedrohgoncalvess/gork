@@ -649,6 +649,11 @@ async def _dispatch_action(
     elif action_type in ("send_audio", "send_video", "send_image"):
         from services.media_delivery import deliver_media
         try:
+            source_message_id = _optional_int_param(params, "message_id")
+            if source_message_id is not None and source_message_id not in (
+                db_message.id if db_message.media_id else None, db_message.quoted_message_id,
+            ):
+                raise ValueError("Media was not attached to or quoted by this request")
             await deliver_media(
                 db, remote_id=remote_id, user_id=user.id, group_id=group_id,
                 action_type=action_type, parameters=params, quoted_message_id=db_message.message_id,

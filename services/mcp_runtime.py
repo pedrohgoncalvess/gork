@@ -14,7 +14,8 @@ from services.mcp_config import decrypt_settings, fixed_merge, public_schema
 from services.gork_knowledge import INSTRUCTION, TOOL_DEFINITION, TOOL_NAME, consult
 from services.media_search import (
     TOOL_NAME as MEDIA_TOOL_NAME, TOOL_DEFINITION as MEDIA_TOOL_DEFINITION,
-    INSTRUCTION as MEDIA_INSTRUCTION, search_media,
+    INSTRUCTION as MEDIA_INSTRUCTION, MAX_MEDIA_OPTIONS, MEDIA_SEND_ACTIONS,
+    SEND_ACTION_BY_TYPE, search_media,
 )
 
 
@@ -125,12 +126,62 @@ async def invoke(db, binding: dict, arguments: dict, *, user_id: int, group_id: 
             await db.commit()
 
 
+async def validate_media_actions(response, candidates, attached_message_ids):
+    from agents._shared.conversation_parser import parse_gork_response
+
+    try:
+        parsed = await parse_gork_response(response["choices"][0]["message"].get("content"), log_errors=False)
+    except ValueError:
+        return response  # The ordinary parser handles malformed responses and retries.
+    actions, sent = [], set()
+    for action in parsed["actions"]:
+        action_type = action["action"]
+        if action_type not in MEDIA_SEND_ACTIONS:
+            actions.append(action)
+            continue
+        params = action.get("parameters") or {}
+        message_id, media_id = params.get("message_id"), params.get("media_id")
+        if message_id is not None:
+            if type(message_id) is not int or message_id not in attached_message_ids or media_id is not None:
+                return None
+            selection = ("attachment", message_id)
+        else:
+            source = params.get("media_source")
+            if type(media_id) is not int or source not in ("library", "conversation"):
+                return None
+            if (source, media_id, action_type) not in candidates:
+                return None
+            selection = (source, media_id)
+        if selection not in sent and len(sent) < MAX_MEDIA_OPTIONS:
+            sent.add(selection)
+            actions.append(action)
+
+    if len(actions) != len(parsed["actions"]):
+        response = deepcopy(response)
+        parsed["actions"] = actions
+        response["choices"][0]["message"]["content"] = json.dumps(parsed, ensure_ascii=False)
+    return response
+
+
+def media_selection_failure(response):
+    response = deepcopy(response)
+    response["choices"][0]["message"]["content"] = json.dumps({
+        "reasoning": "No verified media selection", "queries": [], "actions": [{
+            "action": "message", "content": "Não consegui confirmar uma mídia que combine com o pedido."
+        }],
+    }, ensure_ascii=False)
+    return response
+
+
 async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | None,
-                            message_id: int, completion, record_response):
+                            message_id: int, completion, record_response, attached_message_ids=()):
     bindings, unavailable = await available_bindings(db, user_id, group_id)
     has_remote_tools = bool(bindings)
-    bindings = {**bindings, TOOL_NAME: {"definition": TOOL_DEFINITION, "local": True},
-                MEDIA_TOOL_NAME: {"definition": MEDIA_TOOL_DEFINITION, "media_search": True}}
+    bindings = {
+        **bindings,
+        TOOL_NAME: {"definition": TOOL_DEFINITION, "local": True},
+        MEDIA_TOOL_NAME: {"definition": MEDIA_TOOL_DEFINITION, "media_search": True},
+    }
     request = deepcopy(payload)
     request["messages"].insert(1, {"role": "system", "content": INSTRUCTION})
     request["messages"].insert(1, {"role": "system", "content": MEDIA_INSTRUCTION})
@@ -150,6 +201,8 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
         request["tool_choice"] = "auto"
         request["parallel_tool_calls"] = False
     count, cache, elapsed = 0, {}, 0.0
+    media_candidates = set()
+    retried_media_selection = False
     for round_index in range(MAX_TOOL_ROUNDS + 1):
         if bindings and (round_index == MAX_TOOL_ROUNDS or count >= MAX_TOOL_CALLS or elapsed >= MAX_TOOL_SECONDS):
             request["tool_choice"] = "none"
@@ -158,7 +211,18 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
         message = response["choices"][0]["message"]
         calls = message.get("tool_calls") or []
         if not calls:
-            return response
+            checked = await validate_media_actions(response, media_candidates, attached_message_ids)
+            if checked is not None:
+                return checked
+            if not retried_media_selection and round_index < MAX_TOOL_ROUNDS:
+                retried_media_selection = True
+                request["messages"].insert(1, {"role": "system", "content": (
+                    "Your media selection was rejected. Search for the requested media and use only IDs and actions "
+                    "returned by search_media in this turn, or an attachment in the current request. "
+                    "If there is no strong match, explain that in your own words without sending any file."
+                )})
+                continue
+            return media_selection_failure(response)
         if not bindings or request.get("tool_choice") == "none":
             response = deepcopy(response)
             response["choices"][0]["message"] = {"role": "assistant", "content": json.dumps({
@@ -186,9 +250,14 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
                             async with asyncio.timeout(MAX_TOOL_SECONDS - elapsed):
                                 if binding.get("media_search"):
                                     try:
-                                        cache[key] = json.dumps(await search_media(
+                                        result = await search_media(
                                             db, arguments, user_id=user_id, group_id=group_id,
-                                        ), ensure_ascii=False)
+                                        )
+                                        media_candidates.update(
+                                            (item["media_source"], item["media_id"], SEND_ACTION_BY_TYPE[item["type"]])
+                                            for item in result["results"]
+                                        )
+                                        cache[key] = json.dumps(result, ensure_ascii=False)
                                     except Exception:
                                         cache[key] = json.dumps({"is_error": True, "error": "A busca de mídias falhou. Não invente resultados."})
                                 elif binding.get("local"):

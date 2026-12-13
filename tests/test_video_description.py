@@ -63,6 +63,20 @@ class VideoPreparationTests(unittest.TestCase):
 
 
 class DescriptionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_static_sticker_requests_literal_visible_text(self):
+        from io import BytesIO
+        from PIL import Image
+
+        buffer = BytesIO()
+        Image.new("RGBA", (32, 32), "white").save(buffer, format="WEBP")
+        with patch.object(agent, "_describe_media", new=AsyncMock(return_value="Texto legível")) as describe:
+            result = await agent.describe_static_sticker(Mock(), 1, "msg", buffer.getvalue())
+
+        self.assertEqual(result, "Texto legível")
+        content = describe.await_args.args[-1]
+        self.assertIn("transcreva as palavras literalmente", content[0]["text"])
+        self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+
     async def test_oversized_video_never_calls_model(self):
         with patch.object(agent, "prepare_video", return_value=None), patch.object(agent, "completions", new_callable=AsyncMock) as api:
             self.assertEqual(await agent.describe_video(Mock(), 1, "msg", b"video"), "")
