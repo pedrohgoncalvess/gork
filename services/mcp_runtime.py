@@ -10,6 +10,7 @@ from sqlalchemy import and_, or_, select, text
 
 from database.models.manager import McpServer
 from external.mcp_client import call_tool
+from log import logger
 from services.mcp_config import decrypt_settings, fixed_merge, public_schema
 from services.gork_knowledge import INSTRUCTION, TOOL_DEFINITION, TOOL_NAME, consult
 from services.media_search import (
@@ -286,7 +287,8 @@ async def complete_with_mcp(payload: dict, db, *, user_id: int, group_id: int | 
                                         cache[key] = json.dumps(result, ensure_ascii=False)
                                     except SearchProgressRequired as error:
                                         output = json.dumps({"is_error": True, "error": str(error)})
-                                    except Exception:
+                                    except Exception as error:
+                                        await logger.warning("Media", alias, type(error).__name__)
                                         cache[key] = json.dumps({"is_error": True, "error": "A busca de mídias falhou. Não invente resultados."})
                                 elif binding.get("local"):
                                     from jsonschema.exceptions import ValidationError
