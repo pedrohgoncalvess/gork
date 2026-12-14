@@ -72,34 +72,26 @@ def normalized(value):
     )).split())
 
 
-def text_similarity(query, text):
-    query, text = normalized(query), normalized(text)
+def text_similarity(query, text, *, minimum=0.0):
+    return _normalized_similarity(normalized(query), normalized(text), minimum)
+
+
+def _normalized_similarity(query, text, minimum):
     if not query or not text:
         return 0.0
     if f" {query} " in f" {text} ":
         return 1.0
     # Compare similarly sized word windows, so a short name can match a long transcript.
     words, width = text.split(), len(query.split())
-    return max((SequenceMatcher(None, query, " ".join(words[start:start + size]), autojunk=False).ratio()
-                for size in {max(1, width - 1), width, width + 1}
-                for start in range(len(words))), default=0.0)
-
-
-async def index_audio_transcript(db, user_id, message, transcript, group_id=None):
-    """Keep the searchable media text and message transcript in sync."""
-    if not transcript or not message.media_id:
-        return
-    try:
-        vector = await generate_text_embeddings(
-            text=transcript, message_id=message.message_id, db=db,
-            user_id=user_id, group_id=group_id,
-        )
-        await MediaRepository(db).update(message.media_id, {
-            "description": transcript, "description_embedding": vector or None,
-        })
-        await MessageRepository(db).update(message.id, {"content_embedding": vector or None})
-    except Exception as error:
-        await logger.warning("Media", "IndexAudio", f"Failed to index audio {message.id}: {type(error).__name__}")
+    matcher = SequenceMatcher(None, query, autojunk=False)
+    best = 0.0
+    for size in {max(1, width - 1), width, width + 1}:
+        for start in range(len(words)):
+            matcher.set_seq2(" ".join(words[start:start + size]))
+            cutoff = max(minimum, best)
+            if matcher.real_quick_ratio() >= cutoff and matcher.quick_ratio() >= cutoff:
+                best = max(best, matcher.ratio())
+    return best
 
 
 async def index_pending_audio(db, user_id, group_id=None):
@@ -171,17 +163,26 @@ async def search_media(db, arguments, *, user_id, group_id=None):
 
     if mode != "semantic":
         # Encrypted descriptions/transcripts must be compared after decryption in the app.
+        normalized_query = normalized(query)
+        scores = {"": 0.0}
+
+        def lexical_score(value):
+            text = value or ""
+            if text not in scores:
+                scores[text] = _normalized_similarity(normalized_query, normalized(text), MIN_TEXT_SIMILARITY)
+            return scores[text]
+
         library = select(SupMedia)
         attachments = select(Media, Message.content).join(Message, Message.media_id == Media.id).where(scope)
         if kind:
             library = library.where(SupMedia.type == kind)
             attachments = attachments.where(Media.type == kind)
         for media in (await db.execute(library)).scalars():
-            score = max(text_similarity(query, media.name), text_similarity(query, media.description or ""))
+            score = max(lexical_score(media.name), lexical_score(media.description))
             if score >= MIN_TEXT_SIMILARITY:
                 add(media, "library", lexical=score)
         for media, transcript in (await db.execute(attachments)).all():
-            score = max(text_similarity(query, media.name), text_similarity(query, media.description or ""), text_similarity(query, transcript or ""))
+            score = max(lexical_score(media.name), lexical_score(media.description), lexical_score(transcript))
             if score >= MIN_TEXT_SIMILARITY:
                 add(media, "conversation", transcript, lexical=score)
     if vector:

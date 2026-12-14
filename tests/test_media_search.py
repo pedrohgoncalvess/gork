@@ -114,25 +114,12 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("group_id = 7", sql)
         self.assertIn("message.id = 42", sql)
 
-    async def test_audio_transcript_is_indexed_for_media_and_messages(self):
-        message = SimpleNamespace(id=4, media_id=5, message_id="external")
-        with (
-            patch.object(search, "generate_text_embeddings", new=AsyncMock(return_value=[.2] * 2560)),
-            patch.object(search, "MediaRepository") as media_repo,
-            patch.object(search, "MessageRepository") as message_repo,
-        ):
-            media_repo.return_value.update = AsyncMock()
-            message_repo.return_value.update = AsyncMock()
-            await search.index_audio_transcript(Mock(), 3, message, "bruh")
-            self.assertEqual(media_repo.return_value.update.call_args.args[1]["description"], "bruh")
-            self.assertEqual(len(message_repo.return_value.update.call_args.args[1]["content_embedding"]), 2560)
-
 
 class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     def test_document_context_carries_filename_and_caption(self):
         context = verifiy_media({"data": {
             "key": {"id": "document-id"}, "messageType": "documentMessage",
-            "message": {"conversation": "Segue a ata", "documentMessage": {"fileName": "ata.pdf"}},
+            "message": {"documentMessage": {"fileName": "ata.pdf", "caption": "Segue a ata"}},
         }})
         self.assertEqual(context, {
             "document_message": "document-id", "document_name": "ata.pdf", "text_message": "Segue a ata",
