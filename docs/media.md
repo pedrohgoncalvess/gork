@@ -2,15 +2,28 @@
 
 ## Automatic descriptions and semantic search
 
-New videos, GIFs received as images or videos, and stickers get a
-Portuguese description through the `describe-video` agent, using
-`google/gemini-2.5-flash-lite`. Descriptions and their embeddings are stored in
-`content.media.description` and `description_embedding`, so the existing semantic
-gallery search can find them. Exact duplicate files reuse the existing record.
-New static stickers are sent as a single image, with an instruction to copy any
-legible text verbatim for search. Existing media are not backfilled.
+As media arrives, Gork indexes its description or extracted text alongside the
+archived file. Still images use the `describe-image` agent. Uploaded videos and
+animated images use `describe-video`. Static stickers use one image and
+animated stickers use up to three frames. The sticker prompt asks the model to
+copy legible text verbatim.
 
-Only videos and animations lasting at most **60 seconds** (inclusive) and at most **20 MiB** are
+Audio is transcribed with the configured `transcriber` model during archival,
+including audio that does not trigger a reply. Replies reuse the saved
+transcription. Documents get local text extraction for PDFs with selectable
+text, DOCX, XLSX, PPTX, and common text files such as TXT, Markdown, and CSV.
+Text extraction accepts files up to 24 MiB and reads up to 100 pages from a PDF.
+Image-only PDFs and other unsupported formats remain searchable by filename
+and caption.
+
+Descriptions and transcripts are stored in `content.media.description` and
+`description_embedding`. When a model or extractor fails, the archive keeps the
+original file. Exact duplicates reuse the existing record and retry unfinished
+indexing when they arrive again. To fill an older sticker archive, run
+`python -m scripts.reindex_stickers --ocr-only` with Tesseract installed, or
+`python -m scripts.reindex_stickers --vision` to use the configured providers.
+
+Only videos and animated images processed as video lasting at most **60 seconds** (inclusive) and at most **20 MiB** are
 submitted. Longer media, unknown durations, and processing/provider failures still
 allow the original file to be saved, without a new description. GIF/WebP duration
 is one play of the animation, ignoring infinite looping. FFmpeg/FFprobe must be
@@ -42,8 +55,8 @@ descriptions and audio transcripts. Text matching runs after decryption in the
 application, since encrypted fields cannot use SQL trigram matching. It remains
 available when embeddings are unavailable. Scores are relevance signals, not
 probabilities. The tool requires 0.75 text similarity or 0.72 cosine similarity
-and returns candidates within 0.15 of the best result. Documents are searchable
-by filename and message caption.
+and returns candidates within 0.15 of the best result. Document search also uses
+the filename and message caption.
 
 Search covers the shared library and the current conversation only. Group
 attachments never appear in DM searches, and one group's attachments cannot be
