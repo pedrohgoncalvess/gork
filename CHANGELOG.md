@@ -2,6 +2,24 @@
 
 Este documento reúne as notas de cada versão do Gork. O formato está no [guia de versões](docs/releases.md).
 
+## [0.4.1] - 2026-12-14
+
+### Adicionado
+
+- Áudios recebidos são transcritos no arquivamento, o que permite buscar pelas palavras faladas mesmo quando a mensagem não recebe uma resposta.
+- Documentos passam a ser encontrados pelo texto extraído localmente de PDFs com texto selecionável, DOCX, XLSX, PPTX e arquivos de texto.
+- Um utilitário preenche o índice de figurinhas arquivadas usando OCR local ou o provedor visual configurado.
+
+### Alterado
+
+- Figurinhas animadas são descritas a partir de até três quadros e a descrição inclui a transcrição do texto legível.
+- A busca de mídia reaproveita pontuações de textos repetidos e elimina comparações que não podem alcançar o limiar de relevância.
+
+### Corrigido
+
+- Anexos duplicados com indexação incompleta voltam a ser processados quando chegam novamente.
+- Falhas nas ferramentas de busca de mídia registram o tipo do erro sem incluir a consulta ou o conteúdo do arquivo.
+
 ## [0.4.0] - 2026-12-13
 
 ### Adicionado
