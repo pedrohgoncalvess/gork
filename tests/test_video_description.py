@@ -70,12 +70,19 @@ class DescriptionTests(unittest.IsolatedAsyncioTestCase):
         buffer = BytesIO()
         Image.new("RGBA", (32, 32), "white").save(buffer, format="WEBP")
         with patch.object(agent, "_describe_media", new=AsyncMock(return_value="Texto legível")) as describe:
-            result = await agent.describe_static_sticker(Mock(), 1, "msg", buffer.getvalue())
+            result = await agent.describe_sticker(Mock(), 1, "msg", buffer.getvalue())
 
         self.assertEqual(result, "Texto legível")
         content = describe.await_args.args[-1]
         self.assertIn("transcreva as palavras literalmente", content[0]["text"])
         self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+
+    async def test_animated_sticker_samples_frames_for_visible_text(self):
+        with patch.object(agent, "_describe_media", new=AsyncMock(return_value="Texto legível")) as describe:
+            await agent.describe_sticker(Mock(), 1, "msg", animation("WEBP"))
+        content = describe.await_args.args[-1]
+        self.assertEqual([part["type"] for part in content], ["text", "image_url", "image_url"])
+        self.assertNotEqual(content[1]["image_url"], content[2]["image_url"])
 
     async def test_oversized_video_never_calls_model(self):
         with patch.object(agent, "prepare_video", return_value=None), patch.object(agent, "completions", new_callable=AsyncMock) as api:
@@ -105,17 +112,25 @@ class DescriptionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class MediaIndexingTests(unittest.IsolatedAsyncioTestCase):
-    async def save(self, kind="video", fail=False, existing=None):
+    async def save(self, kind="video", fail=False, existing=None, data=None, name="media"):
         with (
             patch.object(save_media, "MediaRepository") as media,
             patch.object(save_media, "MessageRepository") as messages,
             patch.object(save_media, "UserRepository") as users,
             patch.object(save_media, "S3Client") as storage,
             patch.object(save_media, "describe_video", new_callable=AsyncMock) as describe,
+            patch.object(save_media, "describe_sticker", new=describe),
+            patch("agents.transcriber.agent.transcribe_audio_data", new=describe),
             patch.object(save_media, "generate_text_embeddings", new_callable=AsyncMock) as embed,
             patch.object(save_media.logger, "warning", new_callable=AsyncMock),
         ):
             media.return_value.find_by_hash = AsyncMock(return_value=existing)
+
+            def update(_, fields):
+                vars(existing).update(fields)
+                return existing
+
+            media.return_value.update = AsyncMock(side_effect=update)
             media.return_value.insert = AsyncMock(side_effect=lambda value: SimpleNamespace(id=9, description=value.description, description_embedding=value.description_embedding))
             messages.return_value.find_by_message_id = AsyncMock(return_value=None)
             users.return_value.find_by_id = AsyncMock(return_value=SimpleNamespace(ext_id="user"))
@@ -125,10 +140,10 @@ class MediaIndexingTests(unittest.IsolatedAsyncioTestCase):
             if fail:
                 describe.side_effect = RuntimeError("provider unavailable")
             embed.return_value = [0.1] * 2560
-            data = animation() if kind in {"image", "sticker"} else b"video"
+            data = data if data is not None else (animation() if kind in {"image", "sticker"} else b"video")
             result = await save_media.save_media_if_new(
                 Mock(), 1, "msg", "msg", kind,
-                media_base64=base64.b64encode(data).decode(), media_name="media",
+                media_base64=base64.b64encode(data).decode(), media_name=name,
             )
             return result, describe.await_count, embed.await_count, storage.return_value.upload_bytes.await_count
 
@@ -147,7 +162,35 @@ class MediaIndexingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((descriptions, embeddings, uploads), (1, 0, 1))
 
     async def test_duplicate_never_calls_provider(self):
-        existing = SimpleNamespace(id=9)
+        existing = SimpleNamespace(id=9, type="video", description_embedding=[0.1])
         result, descriptions, embeddings, uploads = await self.save(existing=existing)
         self.assertIs(result, existing)
         self.assertEqual((descriptions, embeddings, uploads), (0, 0, 0))
+
+    async def test_unindexed_duplicate_sticker_is_described_without_upload(self):
+        existing = SimpleNamespace(id=9, type="sticker", name="sticker.webp", description=None, description_embedding=None)
+        result, descriptions, embeddings, uploads = await self.save("sticker", existing=existing)
+        self.assertIs(result, existing)
+        self.assertEqual(result.description, "Uma pessoa corre.")
+        self.assertEqual((descriptions, embeddings, uploads), (1, 1, 0))
+
+    async def test_audio_is_transcribed_and_indexed_on_archive(self):
+        result, transcriptions, embeddings, uploads = await self.save("audio", data=b"OggSvoice", name="voice.ogg")
+        self.assertEqual(result.description, "Uma pessoa corre.")
+        self.assertEqual(len(result.description_embedding), 2560)
+        self.assertEqual((transcriptions, embeddings, uploads), (1, 1, 1))
+
+    async def test_document_text_is_indexed_without_visual_model(self):
+        result, descriptions, embeddings, uploads = await self.save(
+            "document", data=b"Chave de busca da ata", name="ata.txt",
+        )
+        self.assertEqual(result.description, "Chave de busca da ata")
+        self.assertEqual(len(result.description_embedding), 2560)
+        self.assertEqual((descriptions, embeddings, uploads), (0, 1, 1))
+
+    async def test_unreadable_document_keeps_the_original(self):
+        result, descriptions, embeddings, uploads = await self.save(
+            "document", data=b"%PDF-invalid", name="arquivo.pdf",
+        )
+        self.assertIsNone(result.description)
+        self.assertEqual((descriptions, embeddings, uploads), (0, 0, 1))

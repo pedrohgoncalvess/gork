@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.routes.webhook.waha.handles.audio import transcribe_audio
 from api.routes.webhook.waha.handles.core import (
     get_explicit_command_feature,
     is_message_too_old,
@@ -226,16 +225,13 @@ async def process_group_message(
         await send_message(remote_id, BLACK_LIST_MESSAGE, message_id)
         return
 
-    if "audio_message" in context_message and requested_feature != "tag":
-        conversation = await transcribe_audio(body, user.id, group.id)
-        if conversation:
-            db_message = await message_repo.update(
-                db_message.id,
-                {"content": conversation},
-            )
-            context_message["text_message"] = conversation
-            from services.media_search import index_audio_transcript
-            await index_audio_transcript(db, user.id, db_message, conversation, group.id)
+    if ("audio_message" in context_message and requested_feature != "tag"
+            and media_message and media_message.type == "audio" and media_message.description):
+        conversation = media_message.description
+        db_message = await message_repo.update(db_message.id, {
+            "content": conversation, "content_embedding": media_message.description_embedding,
+        })
+        context_message["text_message"] = conversation
 
     # Sticker and moderation commands do not need the agent's conversation lock,
     # which may outlive a restarted worker.

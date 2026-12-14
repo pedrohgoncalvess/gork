@@ -104,19 +104,25 @@ async def describe_video(db, user_id, message_id, data, group_id=None) -> str:
     ])
 
 
-async def describe_static_sticker(db, user_id, message_id, data, group_id=None) -> str:
+async def describe_sticker(db, user_id, message_id, data, group_id=None) -> str:
     with Image.open(BytesIO(data)) as image:
-        picture = image.convert("RGBA")
-        picture.thumbnail((512, 512))
-        buffer = BytesIO()
-        picture.save(buffer, format="PNG")
-    return await _describe_media(db, user_id, message_id, group_id, "sticker", [
-        {"type": "text", "text": (
-            "Descreva apenas o que está visível nesta figurinha para busca. "
+        last_frame = getattr(image, "n_frames", 1) - 1
+        frames = sorted({0, last_frame // 2, last_frame})
+        content = [{"type": "text", "text": (
+            "Descreva o que está visível nesta figurinha para busca, incluindo os personagens, "
+            "expressões e ações. As imagens mostram momentos da mesma figurinha. "
             "Se houver texto legível, transcreva as palavras literalmente, no idioma original."
-        )},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()}},
-    ])
+        )}]
+        for frame in frames:
+            image.seek(frame)
+            picture = image.convert("RGBA")
+            picture.thumbnail((512, 512))
+            buffer = BytesIO()
+            picture.save(buffer, format="PNG")
+            content.append({"type": "image_url", "image_url": {
+                "url": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode(),
+            }})
+    return await _describe_media(db, user_id, message_id, group_id, "sticker", content)
 
 
 async def _describe_media(db, user_id, message_id, group_id, kind, content) -> str:

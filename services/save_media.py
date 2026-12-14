@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import mimetypes
@@ -15,7 +16,7 @@ from external.waha import download_media
 from s3 import S3Client
 from embeddings import generate_text_embeddings
 from log import logger
-from agents.describe_video.agent import describe_static_sticker, describe_video, is_animation
+from agents.describe_video.agent import describe_sticker, describe_video, is_animation
 
 
 MEDIA_DEFAULTS = {
@@ -45,6 +46,47 @@ def _content_type(media_type: str, extension: str) -> str:
     if media_type == "document":
         return mimetypes.guess_type(f"document.{extension}")[0] or default_content_type
     return default_content_type
+
+
+async def sticker_index_fields(db, user_id, message_id, data, group_id=None, description=None):
+    description = description or await describe_sticker(db, user_id, message_id, data, group_id)
+    if not description:
+        return {}
+    vector = await generate_text_embeddings(
+        text=description, message_id=message_id, db=db, user_id=user_id, group_id=group_id,
+    )
+    return {"description": description, "description_embedding": vector or None}
+
+
+async def media_index_fields(db, user_id, message_id, data, media_type, name, group_id,
+                             description, media_base64, message):
+    if media_type == "sticker":
+        return await sticker_index_fields(db, user_id, message_id, data, group_id, description)
+    if not description:
+        if media_type == "audio":
+            from agents.transcriber.agent import transcribe_audio_data
+
+            description = await transcribe_audio_data(db, user_id, group_id, message_id, media_base64, name)
+        elif media_type == "document":
+            from services.document_text import extract_document_text
+
+            description = await asyncio.to_thread(extract_document_text, data, name)
+        elif media_type == "video" or (media_type == "image" and is_animation(data)):
+            description = await describe_video(db, user_id, message_id, data, group_id)
+        elif media_type == "image" and message is not None:
+            from agents.describe_image.agent import describe_image_agent
+
+            description = await describe_image_agent(
+                db=db, user_id=user_id, db_message=message, image_base64=media_base64,
+            )
+    if not description or not description.strip():
+        return {}
+    # Keep the extracted text available for exact search, with a bounded input for embeddings.
+    embedding_text = description[:8000] if media_type == "document" else description
+    vector = await generate_text_embeddings(
+        text=embedding_text, message_id=message_id, db=db, user_id=user_id, group_id=group_id,
+    )
+    return {"description": description, "description_embedding": vector or None}
 
 
 async def save_media_if_new(
@@ -81,21 +123,28 @@ async def save_media_if_new(
     if existing_media:
         if message_id_db and message_media_id != existing_media.id:
             await message_repo.update(message_id_db, {"media_id": existing_media.id})
+        if existing_media.type == media_type and existing_media.description_embedding is None:
+            try:
+                fields = await media_index_fields(
+                    db, user_id, message_id, decoded, media_type, name or existing_media.name,
+                    group_id, existing_media.description, media_base64, message,
+                )
+                if fields:
+                    existing_media = await media_repo.update(existing_media.id, fields) or existing_media
+            except Exception as error:
+                await logger.warning("Media", "IndexAttachment",
+                                     f"{media_type} {existing_media.id}: {type(error).__name__}")
         return existing_media
 
-    if description is None and (media_type in {"video", "sticker"} or (
-        media_type == "image" and is_animation(decoded)
-    )):
+    if description_embedding is None:
         try:
-            describe = describe_static_sticker if media_type == "sticker" and not is_animation(decoded) else describe_video
-            description = await describe(db, user_id, message_id, decoded, group_id)
-            if description:
-                description_embedding = await generate_text_embeddings(
-                    text=description, message_id=message_id, db=db,
-                    user_id=user_id, group_id=group_id,
-                ) or None
+            fields = await media_index_fields(
+                db, user_id, message_id, decoded, media_type, name, group_id, description, media_base64, message,
+            )
+            description = fields.get("description", description)
+            description_embedding = fields.get("description_embedding")
         except Exception as error:
-            await logger.warning("Media", "Describe", f"Failed to describe/embed {message_id}: {type(error).__name__}")
+            await logger.warning("Media", "IndexAttachment", f"{media_type}: {type(error).__name__}")
 
     if group_id is not None:
         group_repo = GroupRepository(db)

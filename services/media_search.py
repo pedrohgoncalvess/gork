@@ -85,23 +85,6 @@ def text_similarity(query, text):
                 for start in range(len(words))), default=0.0)
 
 
-async def index_audio_transcript(db, user_id, message, transcript, group_id=None):
-    """Keep the searchable media text and message transcript in sync."""
-    if not transcript or not message.media_id:
-        return
-    try:
-        vector = await generate_text_embeddings(
-            text=transcript, message_id=message.message_id, db=db,
-            user_id=user_id, group_id=group_id,
-        )
-        await MediaRepository(db).update(message.media_id, {
-            "description": transcript, "description_embedding": vector or None,
-        })
-        await MessageRepository(db).update(message.id, {"content_embedding": vector or None})
-    except Exception as error:
-        await logger.warning("Media", "IndexAudio", f"Failed to index audio {message.id}: {type(error).__name__}")
-
-
 async def index_pending_audio(db, user_id, group_id=None):
     """Backfill up to 20 old transcripts in one embedding request per search."""
     pending = (await db.execute(select(Media.id, Message.id, Message.content).join(

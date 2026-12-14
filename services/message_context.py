@@ -83,6 +83,8 @@ def verifiy_media(body: dict) -> dict[str, str]:
             conversation = event_data["message"].get("videoMessage", {}).get("caption", "")
         if not conversation:
             conversation = event_data["message"].get("imageMessage", {}).get("caption", "")
+        if not conversation:
+            conversation = (event_data["message"].get("documentMessage") or {}).get("caption", "")
 
     text_quote = context_info.get("quotedMessage", {}).get("conversation")
     if not text_quote:
