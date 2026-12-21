@@ -76,7 +76,8 @@ async def process_group_message(
     group_repo = GroupRepository(db)
     message_repo = MessageRepository(db)
     whitelist_repo = WhiteListRepository(db)
-    user_gork = await user_repo.find_by_phone((await get_instance_number()))
+    instance_number = await get_instance_number()
+    user_gork = await user_repo.find_by_phone(instance_number)
 
     user = await user_repo.find_or_create(name=contact_name, lid=contact_id, phone_number=phone_number)
     _ = await save_profile_pic(user.id)
@@ -168,8 +169,9 @@ async def process_group_message(
     if not is_whitelisted:
         return
 
-    user_gork_ids = ((await get_instance_number()), user_gork.src_id if user_gork else None)
-    is_mention = mentions_gork(context_message.get("mentions", []), user_gork_ids)
+    is_mention = mentions_gork(
+        context_message.get("mentions", []), (instance_number, user_gork.src_id if user_gork else None)
+    )
 
     is_quoted_image = bool(context_message.get("image_quote"))
     if not is_quoted_image and quoted_message and quoted_message.media_id:
