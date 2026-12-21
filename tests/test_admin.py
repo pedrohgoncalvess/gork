@@ -50,9 +50,42 @@ class AdminAuthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.get("/admin/assets/" + path)).status_code, 200)
 
     async def test_all_management_endpoints_require_authentication(self):
-        for path in ("connection", "overview", "directory/user", "directory/group", "blacklist", "agents", "models", "commands", "overrides", "settings", "sync", "data/attachments", "data/messages", "media/1", "bans"):
+        for path in ("connection", "overview", "directory/user", "directory/group", "blacklist", "agents", "models", "commands", "overrides", "settings", "sync", "bans", "usage"):
             with self.subTest(path=path):
                 self.assertEqual((await self.client.get("/admin/api/" + path)).status_code, 401)
+
+    async def test_message_and_attachment_browsing_endpoints_are_removed(self):
+        await self.login()
+        for path in ("data/attachments", "data/messages", "media/1"):
+            with self.subTest(path=path):
+                self.assertEqual((await self.client.get("/admin/api/" + path)).status_code, 404)
+
+    async def test_models_endpoint_searches_openrouter_and_disallows_manual_creation(self):
+        csrf = await self.login()
+        expected = {
+            "items": [{"openrouter_id": "openai/gpt-4o", "name": "GPT-4o", "output_modalities": ["text"]}],
+            "total": 1,
+            "cached": True,
+        }
+        with patch("api.admin.router.search_openrouter_models", new=AsyncMock(return_value=expected)) as search:
+            response = await self.client.get("/admin/api/models?q=gpt&output_modality=text&limit=50")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), expected)
+        search.assert_awaited_once_with(q="gpt", output_modality="text", limit=50, force_refresh=False)
+
+        post_response = await self.client.post(
+            "/admin/api/models",
+            json={"name": "Manual", "openrouter_id": "test/manual"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(post_response.status_code, 405)
+
+    async def test_models_endpoint_sanitizes_openrouter_errors(self):
+        await self.login()
+        with patch("api.admin.router.search_openrouter_models", new=AsyncMock(side_effect=RuntimeError("secret key"))):
+            response = await self.client.get("/admin/api/models")
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("secret key", response.text)
 
     async def test_login_uses_httponly_strict_cookie_without_provider_secrets(self):
         csrf = await self.login()
@@ -206,6 +239,39 @@ class AdminStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(agent.model_managed)
         self.assertFalse(agent.prompt_managed)
         self.assertEqual(agent.prompt,"old")
+
+    async def test_agent_openrouter_model_is_auto_created_with_price_snapshot(self):
+        agent = SimpleNamespace(id=4, model_id=2, model_managed=False, prompt_managed=False, prompt="old")
+        added = []
+
+        def fake_add(obj):
+            if isinstance(obj, Model) and obj.id is None:
+                obj.id = 42
+            added.append(obj)
+
+        db = SimpleNamespace(
+            scalar=AsyncMock(return_value=None),
+            add=Mock(side_effect=fake_add),
+            flush=AsyncMock(),
+            commit=AsyncMock(),
+        )
+        catalog_entry = {
+            "openrouter_id": "anthropic/claude-3.5-sonnet",
+            "name": "Claude 3.5 Sonnet",
+            "metadata": {"catalog": {"id": "anthropic/claude-3.5-sonnet"}},
+            "pricing": {"prompt": "0.000003", "completion": "0.000015"},
+        }
+        with (
+            patch("api.admin.store.get_entity", new=AsyncMock(return_value=agent)),
+            patch("api.admin.store.find_openrouter_model", new=AsyncMock(return_value=catalog_entry)),
+        ):
+            result = await store.save_agent(db, 4, AgentInput(openrouter_id="anthropic/claude-3.5-sonnet"))
+        self.assertEqual(result, {"id": 4, "model_id": 42})
+        self.assertEqual(agent.model_id, 42)
+        self.assertTrue(agent.model_managed)
+        self.assertEqual(len(added), 2)
+        self.assertEqual(added[0].openrouter_id, "anthropic/claude-3.5-sonnet")
+        self.assertEqual(added[1].model_id, 42)
 
     async def test_startup_preserves_admin_model_and_prompt_but_refreshes_schema(self):
         db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())

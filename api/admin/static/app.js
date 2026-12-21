@@ -19,19 +19,18 @@ const paths = {
   lock:'<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>', edit:'<path d="m16 3 5 5-12 12H4v-5L16 3Zm-2 2 5 5"/>',
   trash:'<path d="M3 6h18M5 6l1 15h12l1-15M9 6V3h6v3m-5 4v7m4-7v7"/>',
-  chevron:'<path d="m9 5 7 7-7 7"/>', copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>'
+  chevron:'<path d="m9 5 7 7-7 7"/>', copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
+  chart:'<path d="M4 20h16M7 16v-5m5 5V7m5 9v-8"/>'
 };
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.settings}</svg>`;
 document.querySelectorAll("[data-icon]").forEach(node => { node.innerHTML = icon(node.dataset.icon); });
-const state = {page:"connection", csrf:null, q:"", offset:0, poll:null, qrUrl:null, qrAt:0, connection:null, mode:"qr", code:null, editor:null, data:{}, tab:"defaults", navigation:0};
-const titles = {connection:["CONEXÃO","WhatsApp","Vincule seu celular e acompanhe a conexão do Gork."],users:["ACESSOS","Usuários","Defina quem pode conversar com o Gork e acessar seus recursos."],groups:["ACESSOS","Grupos","Gerencie os grupos autorizados e as respostas automáticas."],blacklist:["ACESSOS","Blacklist","Controle bloqueios completos ou restrinja recursos por usuário."],agents:["CONFIGURAÇÃO","Agentes","Ajuste os modelos e as instruções de cada agente."],models:["CONFIGURAÇÃO","Modelos","Modelos disponíveis para os agentes e suas conversas."],commands:["CONFIGURAÇÃO","Permissões de comandos","Defina restrições por comando, usuário ou grupo."]};
+const state = {page:"connection", csrf:null, q:"", offset:0, poll:null, qrUrl:null, qrAt:0, connection:null, mode:"qr", code:null, editor:null, data:{}, tab:"defaults", navigation:0, modelPicker:null, usageDays:30, usageGroup:"", unavailableModels:{agents:[],overrides:[]}};
+const titles = {connection:["CONEXÃO","WhatsApp","Vincule seu celular e acompanhe a conexão do Gork."],users:["ACESSOS","Usuários","Defina quem pode conversar com o Gork e acessar seus recursos."],groups:["ACESSOS","Grupos","Gerencie os grupos autorizados e as respostas automáticas."],blacklist:["ACESSOS","Blacklist","Controle bloqueios completos ou restrinja recursos por usuário."],agents:["CONFIGURAÇÃO","Agentes","Ajuste os modelos e as instruções de cada agente."],commands:["CONFIGURAÇÃO","Permissões de comandos","Defina restrições por comando, usuário ou grupo."],usage:["CONSUMO","Consumo de créditos","Acompanhe o consumo diário e a distribuição de créditos por grupo."]};
 const loading = '<div class="loading" role="status"><span class="spinner"></span>Carregando…</div>';
 titles.mcps = ["CONFIGURAÇÃO", "Servidores MCP", "Cadastre os serviços que o Gork pode consultar por ferramentas."];
 titles.bans = ["ACESSOS", "Banimentos", "Acompanhe votações e gerencie os banimentos temporários dos grupos."];
 titles.sync = ["CONEXÃO", "Sincronização", "Importe contatos e o histórico disponível na conta conectada."];
 titles.testing = ["CONFIGURAÇÃO", "Número de teste", "Configure o número autorizado para testar o Gork em uma conversa privada."];
-titles.attachments = ["DATA", "Anexos", "Explore os anexos salvos nas conversas e busque pelo significado das descrições."];
-titles.messages = ["DATA", "Mensagens", "Explore o histórico de mensagens e encontre conversas pelo significado."];
 const badge = (text, color="") => `<span class="badge ${color}">${esc(text)}</span>`;
 const initials = value => String(value || "?").trim().split(/\s+/).slice(0,2).map(word=>word[0]).join("").toUpperCase();
 const person = (name, subline, kind="user") => `<div class="person"><span class="avatar">${kind==="group"?icon("group"):esc(initials(name))}</span><div><strong>${esc(name || "Sem nome")}</strong>${subline?`<span class="subline mono">${esc(subline)}</span>`:""}</div></div>`;
@@ -50,9 +49,9 @@ async function api(path, options={}) {
   }
   return options.binary?response.blob():response.json();
 }
-function showLogin() { stopPolling();$("#app").hidden=true;$("#boot").hidden=true;$("#login-screen").hidden=false;state.csrf=null;if($("#editor").open)$("#editor").close();$("#password").focus(); }
+function showLogin() { stopPolling();$("#app").hidden=true;$("#boot").hidden=true;$("#login-screen").hidden=false;state.csrf=null;state.unavailableModels={agents:[],overrides:[]};renderPlatformAlert();if($("#editor").open)$("#editor").close();$("#password").focus(); }
 async function boot() { try {const session=await api("/session");state.csrf=session.csrf_token;showApp();} catch{showLogin();} }
-function showApp(){ $("#boot").hidden=true;$("#login-screen").hidden=true;$("#app").hidden=false;navigate(); }
+function showApp(){ $("#boot").hidden=true;$("#login-screen").hidden=true;$("#app").hidden=false;navigate();checkUnavailableModels(); }
 $("#login-form").addEventListener("submit",async event=>{event.preventDefault();const submit=$("button[type=submit]",event.target);submit.disabled=true;$("#login-error").hidden=true;try{const session=await api("/login",{method:"POST",body:JSON.stringify({password:$("#password").value})});state.csrf=session.csrf_token;$("#password").value="";showApp();}catch(error){$("#login-error").textContent=message(error);$("#login-error").hidden=false;}finally{submit.disabled=false;}});
 $("#logout").addEventListener("click",async()=>{try{await api("/logout",{method:"POST"});showLogin();}catch(error){toast(message(error));}});
 function closeSidebar(){ $("#sidebar").classList.remove("open");$("#sidebar-backdrop").hidden=true;$("#menu-toggle").setAttribute("aria-expanded","false"); }
@@ -66,7 +65,7 @@ function heading(page){const [section,title,description]=titles[page];let action
  if(page==="groups")actions=button("sync-groups","Sincronizar","refresh")+button("new-group","Adicionar grupo","plus",true);
  if(page==="blacklist")actions=button("new-blacklist","Bloquear usuário","plus",true);
  if(page==="agents")actions=button("new-override","Definir por conversa","plus",true);
- if(page==="models")actions=button("new-model","Adicionar modelo","plus",true);
+ if(page==="usage")actions=button("refresh-usage","Atualizar","refresh");
  if(page==="commands")actions=button("new-command","Nova restrição","plus",true);
  if(page==="mcps")actions=button("new-mcp","Adicionar MCP","plus",true);
  if(page==="bans")actions=button("refresh-bans","Atualizar","refresh");
@@ -77,26 +76,25 @@ async function navigate(){
  if(!state.csrf)return;stopPolling();closeSidebar();clearQr();state.code=null;state.mode="qr";state.connection=null;
  const page=location.hash.slice(1);state.page=titles[page]?page:"connection";state.offset=0;state.q="";state.data={};state.navigation++;
  document.querySelectorAll("[data-page]").forEach(node=>{const active=node.dataset.page===state.page;node.classList.toggle("active",active);if(active){node.setAttribute("aria-current","page");node.closest("details").open=true;}else node.removeAttribute("aria-current");});
- heading(state.page);$("#page-content").innerHTML=loading;await loadPage();
+ renderPlatformAlert();heading(state.page);$("#page-content").innerHTML=loading;await loadPage();
 }
 function empty(title, description, glyph="layers", action=""){return `<div class="empty"><div class="icon-box">${icon(glyph)}</div><h3>${title}</h3><p>${description}</p>${action}</div>`;}
 function errorState(error){return `<div class="card error-state">${empty("Não foi possível carregar",esc(message(error)),"info",button("retry","Tentar novamente","refresh"))}</div>`;}
 async function loadPage(){const nav=state.navigation;try{
- if(["attachments","messages"].includes(state.page)){await renderDataShell();return;}
  if(state.page==="bans"){clearInterval(state.poll);renderBansShell();await loadBans();if(nav===state.navigation)state.poll=setInterval(()=>{if(!document.hidden&&!$("#editor").open)loadBans();},5000);return;}
  if(state.page==="connection"){renderConnection();await refreshConnection();if(nav===state.navigation)state.poll=setInterval(()=>{if(!document.hidden)refreshConnection();},5000);return;}
  if(state.page==="sync"){const data=await api("/sync");if(nav!==state.navigation)return;state.data=data;renderSync();state.poll=setInterval(()=>refreshSync().catch(error=>toast(message(error))),3000);return;}
  if(state.page==="testing"){const data=await api("/settings");if(nav!==state.navigation)return;state.data=data;renderTesting();return;}
+ if(state.page==="usage"){renderUsageShell();await loadUsage();return;}
  if(state.page==="users"||state.page==="groups"){renderDirectoryShell();await loadDirectory();return;}
  let data;
- if(state.page==="agents"){const [agents,models,overrides]=await Promise.all([api("/agents"),api("/models"),api("/overrides")]);data={agents,models,overrides};}
- if(state.page==="models")data={models:await api("/models")};
+ if(state.page==="agents"){const [agents,overrides]=await Promise.all([api("/agents"),api("/overrides")]);data={agents,overrides};syncUnavailableModels(agents,overrides);}
  if(state.page==="mcps")data={servers:await api("/mcps")};
  if(state.page==="blacklist"){const [entries,commands]=await Promise.all([api("/blacklist"),api("/commands")]);data={entries,catalog:commands.catalog};}
  if(state.page==="commands")data=await api("/commands");
  if(nav!==state.navigation)return;state.data=data;renderPage();
  }catch(error){if(nav===state.navigation)$("#page-content").innerHTML=errorState(error);}}
-function renderPage(){if(state.page==="agents")renderAgents();else if(state.page==="models")renderModels();else if(state.page==="blacklist")renderBlacklist();else if(state.page==="commands")renderCommands();else if(state.page==="mcps")renderMcps();}
+function renderPage(){if(state.page==="agents")renderAgents();else if(state.page==="blacklist")renderBlacklist();else if(state.page==="commands")renderCommands();else if(state.page==="mcps")renderMcps();}
 
 const banStatus = {active:["Ativo","red"],voting:["Em votação","amber"],closing:["Em apuração","amber"],preparing:["Preparando","amber"],expired:["Expirado",""],rejected:["Rejeitado",""],cancelled:["Votação cancelada",""],revoked:["Encerrado no painel",""],invalid:["Votos ilegíveis","red"],failed:["Falha no envio","red"]};
 function renderBansShell(){
@@ -121,51 +119,6 @@ async function loadBans(){
  $("#ban-results").innerHTML=rows?`<div class="table-scroll"><table><thead><tr><th>Membro</th><th>Grupo</th><th>Estado</th><th>Votos</th><th>Duração e prazos</th><th>Ações</th></tr></thead><tbody>${rows}</tbody></table></div><div class="table-footer"><span>${result.offset+1}–${result.offset+result.items.length} de ${result.total}</span><div class="pagination">${button("bans-prev","Anterior",null,false,result.offset===0?"disabled":"")}${button("bans-next","Próxima",null,false,result.offset+result.items.length>=result.total?"disabled":"")}</div></div>`:empty("Nenhum banimento encontrado","Votações abertas pelo comando !ban aparecerão aqui. Ajuste os filtros para consultar outros registros.","shield");
  }catch(error){if(nav===state.navigation&&request===state.banRequest)$("#ban-results").innerHTML=errorState(error);}
 }
-
-async function renderDataShell(){
- const nav=state.navigation;
- const [groups,users]=await Promise.all([api("/directory/group?limit=30"),api("/directory/user?limit=30")]);
- if(nav!==state.navigation)return;
- const picker=(kind,items)=>`<div class="field"><label for="data-${kind}">${kind==="group"?"Grupo":"Contato"}</label><input type="search" class="picker-search" data-picker="data-${kind}" data-kind="${kind}" aria-label="Buscar ${kind==="group"?"grupo":"contato"}" placeholder="Buscar por nome ou identificador">${select(`data-${kind}`,[{id:"",name:"Todos"},...items.map(item=>({id:item.id,name:item.name||item.phone_number||item.src_id||`#${item.id}`}))])}</div>`;
- $("#page-content").innerHTML=`<section class="card"><form id="data-filters" class="data-filters">${picker("group",groups.items)}${picker("user",users.items)}${field(label("Janela de tempo","data-period"),select("data-period",[{id:"all",name:"Todo o histórico"},{id:"1",name:"Últimas 24 horas"},{id:"7",name:"Últimos 7 dias"},{id:"30",name:"Últimos 30 dias"},{id:"custom",name:"Período personalizado"}]))}<div id="data-dates" class="data-dates" hidden>${field(label("Início","data-start"),input("data-start","","",'type="datetime-local"'))}${field(label("Fim (exclusivo)","data-end"),input("data-end","","",'type="datetime-local"'))}<p class="field-hint">Fuso horário do navegador.</p></div><div class="data-query">${field(label("Busca semântica","data-query"),input("data-query","Ex.: planejamento da viagem","",'type="search" maxlength="2000"'),"Ordena por relevância. Deixe vazio para ver os registros mais recentes.")}</div><div class="data-actions"><button class="button primary" type="submit">${icon("search")}Aplicar filtros</button><button class="button" type="reset">Limpar</button></div><p id="data-error" class="form-error" role="alert" hidden></p></form></section><div id="data-results">${loading}</div>${note(state.page==="attachments"?"A busca semântica inclui anexos que já possuem descrição indexada. Cada cartão representa o envio de um anexo em uma conversa.":"A busca semântica indexa até 100 mensagens por vez e usa o modelo de embeddings configurado. A primeira busca pode demorar; continue a indexação para incluir todo o período. Mensagens sem texto aparecem na listagem cronológica.")}`;
- state.dataFilters=new URLSearchParams();state.dataOffset=0;
- await loadData();
-}
-async function loadData(indexMessages=false){
- const nav=state.navigation,request=(state.dataRequest||0)+1;state.dataRequest=request;
- const params=new URLSearchParams(state.dataFilters);params.set("offset",state.dataOffset);params.set("limit",30);
- if(indexMessages)params.set("index_messages","true");
- $("#data-results").innerHTML=loading;
- try{
- const result=await api(`/data/${state.page}?${params}`);
- if(nav!==state.navigation||request!==state.dataRequest)return;
- state.dataListing=result;
- const cards=result.items.map(item=>{
- const context=`<header><strong>${esc(item.user_name||item.phone_number||"Contato desconhecido")}</strong><span class="subline">${esc(item.group_name||item.contact_name||"Conversa privada")}</span><time datetime="${esc(item.created_at)}">${esc(new Date(item.created_at).toLocaleString("pt-BR"))}</time>${item.similarity!=null?badge(`Relevância ${(item.similarity*100).toFixed(0)}%`):""}</header>`;
- let preview="";
- if(item.media_url){const url=esc(item.media_url),name=esc(item.media_name||"Anexo");
- if(["image","sticker"].includes(item.media_type))preview=`<a href="${url}" target="_blank" rel="noopener"><img class="attachment-preview" src="${url}" alt="${name}" loading="lazy"></a>`;
- else if(item.media_type==="video")preview=`<video class="attachment-preview" controls preload="none" src="${url}" aria-label="${name}"></video>`;
- else if(item.media_type==="audio")preview=`<audio controls preload="none" src="${url}" aria-label="${name}"></audio>`;
- preview+=`<a class="attachment-download" href="${url}?download=true">${icon("layers")}${name}${item.size!=null?` · ${Number(item.size).toFixed(2)} MB`:""} · Baixar</a>`;}
- return `<article class="data-item card">${context}${preview}${item.content?`<p class="message-content">${esc(item.content)}</p>`:""}${item.description?`<details class="attachment-description"><summary>Descrição do anexo</summary><p class="message-content">${esc(item.description)}</p></details>`:""}${!item.content&&!item.media_url?'<p class="muted">Mensagem sem texto.</p>':""}</article>`;
- }).join("");
- $("#data-results").innerHTML=`${result.indexing_remaining?`<div class="note">${icon("info")}<span>Resultados parciais: ${result.indexing_remaining} mensagens ainda precisam ser indexadas.</span>${button("data-index","Continuar indexação","refresh")}</div>`:""}<div class="data-summary">${result.total} ${state.page==="attachments"?"anexos":"mensagens"}${state.dataFilters.get("q")?" com conteúdo indexado · ordem de relevância":" · mais recentes primeiro"}</div>${cards?`<div class="${state.page==="attachments"?"attachment-grid":"message-list"}">${cards}</div>`:`<section class="card">${empty("Nenhum resultado","Ajuste os filtros ou tente outra busca.")}</section>`}<div class="data-pagination">${button("data-prev","Anterior","",false,state.dataOffset===0?"disabled":"")}<span>${result.total?state.dataOffset+1:0}–${Math.min(state.dataOffset+30,result.total)} de ${result.total}</span>${button("data-next","Próxima","",false,state.dataOffset+30>=result.total?"disabled":"")}</div>`;
- }catch(error){if(nav===state.navigation&&request===state.dataRequest){$("#data-results").innerHTML=`<section class="card">${empty("Não foi possível carregar",esc(message(error)),"info",button("data-retry","Tentar novamente","refresh"))}</section>`;}}
-}
-document.addEventListener("submit",async event=>{
- if(event.target.id!=="data-filters")return;event.preventDefault();
- const errorNode=$("#data-error");errorNode.hidden=true;
- try{
- const params=new URLSearchParams();for(const key of ["group","user"]){const value=$(`#data-${key}`).value;if(value)params.set(`${key}_id`,value);}
- const period=$("#data-period").value;
- if(period==="custom"){const start=$("#data-start").value,end=$("#data-end").value;if(!start||!end||new Date(start)>=new Date(end))throw new Error("Preencha um período com fim posterior ao início.");params.set("start",new Date(start).toISOString());params.set("end",new Date(end).toISOString());}
- else if(period!=="all"){const now=new Date();params.set("start",new Date(now.getTime()-Number(period)*86400000).toISOString());params.set("end",now.toISOString());}
- const q=$("#data-query").value.trim();if(q)params.set("q",q);
- state.dataFilters=params;state.dataOffset=0;await loadData(true);
- }catch(error){errorNode.textContent=message(error);errorNode.hidden=false;}
-});
-document.addEventListener("reset",event=>{if(event.target.id!=="data-filters")return;setTimeout(()=>{$("#data-dates").hidden=true;$("#data-error").hidden=true;state.dataFilters=new URLSearchParams();state.dataOffset=0;loadData();},0);});
 
 function syncProgress(job){
  if(!job)return note("Nenhuma sincronização iniciada.");
@@ -232,29 +185,187 @@ async function loadDirectory(){const nav=state.navigation;const kind=state.page=
 }
 const agentNames={"conversation-dm":"Conversas privadas","conversation-group":"Conversas em grupo","filter":"Filtro de conversas","audio-generation":"Geração de áudio","describe-image":"Descrição de imagens","resize-image":"Ajuste de imagens","image-generation":"Geração de imagens"};
 function agentName(name){return agentNames[name] || name;}
-function renderAgents(){const {agents,overrides}=state.data;const scoped=state.tab==="overrides";let rows;
- if(scoped){rows=overrides.map(item=>`<tr><td>${person(item.group_name||item.user_name||"Sem nome",item.group_id?"Grupo":"Usuário",item.group_id?"group":"user")}</td><td>${esc(agentName(item.agent_name))}</td><td class="mono">${esc(item.openrouter_id)}</td><td><div class="row-actions">${button("edit-override","Editar",null,false,`data-id="${item.id}"`)}<button class="icon-button" data-action="delete-override" data-id="${item.id}" aria-label="Restaurar modelo padrão">${icon("trash")}</button></div></td></tr>`).join("");}
- else{rows=agents.map(item=>`<tr><td>${person(agentName(item.name),item.name)}</td><td><strong>${esc(item.model_name)}</strong><span class="subline mono muted">${esc(item.openrouter_id)}</span></td><td>${badge(item.model_managed||item.prompt_managed||item.disable_system_prompt?"Personalizado":"Padrão",item.model_managed||item.prompt_managed||item.disable_system_prompt?"green":"")}</td><td><div class="row-actions">${button("edit-agent","Configurar",null,false,`data-id="${item.id}"`)}${item.model_managed||item.prompt_managed||item.disable_system_prompt?`<button class="icon-button" data-action="reset-agent" data-id="${item.id}" title="Restaurar configuração original" aria-label="Restaurar configuração original">${icon("refresh")}</button>`:""}</div></td></tr>`).join("");}
- const headers=scoped?["Conversa","Agente","Modelo",""]:["Agente","Modelo em uso","Configuração",""];
- $("#page-content").innerHTML=`<div class="tabs"><button class="tab ${!scoped?"active":""}" data-action="agent-tab" data-tab="defaults">Padrões <span class="tab-count">${agents.length}</span></button><button class="tab ${scoped?"active":""}" data-action="agent-tab" data-tab="overrides">Por conversa <span class="tab-count">${overrides.length}</span></button></div><section class="card">${rows?`<div class="table-scroll"><table><thead><tr>${headers.map(value=>`<th>${value}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`:empty(scoped?"Nenhuma exceção definida":"Nenhum agente encontrado",scoped?"Todas as conversas usam os modelos padrão. Defina uma exceção quando precisar.":"Os agentes são cadastrados na inicialização do Gork.","sliders")}</section>${note(scoped?"Uma configuração por conversa tem prioridade sobre o modelo padrão do agente.":"Alterações feitas aqui são preservadas após reiniciar o Gork. Exceções por conversa continuam tendo prioridade.")}`;
+function syncUnavailableModels(agents,overrides){
+ state.unavailableModels={
+  agents:(agents||[]).filter(item=>item.model_available===false),
+  overrides:(overrides||[]).filter(item=>item.model_available===false),
+ };
+ renderPlatformAlert();
 }
-function modelOptions(agentId,selectedId){
- const agent=state.data.agents.find(row=>row.id===Number(agentId));
- const output=agent?.output_modality;
- const seen=new Set();const options=[];
- for(const model of state.data.models){
-  if(!model.output_modalities?.includes(output)||seen.has(model.openrouter_id))continue;
-  seen.add(model.openrouter_id);
-  const id=(model.model_ids||[model.id]).includes(Number(selectedId))?Number(selectedId):model.id;
-  options.push({id,name:model.name===model.openrouter_id?model.name:`${model.name} · ${model.openrouter_id}`});
+async function checkUnavailableModels(){
+ if(!state.csrf)return;
+ try{
+  const [agents,overrides]=await Promise.all([api("/agents"),api("/overrides")]);
+  syncUnavailableModels(agents,overrides);
+ }catch{}
+}
+function unavailableModelSummary(unavailable){
+ const missingAgents=unavailable?.agents||[],missingOverrides=unavailable?.overrides||[];
+ const total=missingAgents.length+missingOverrides.length;
+ if(!total)return null;
+ const parts=[];
+ if(missingAgents.length)parts.push(`${missingAgents.length} ${missingAgents.length===1?"agente":"agentes"}`);
+ if(missingOverrides.length)parts.push(`${missingOverrides.length} ${missingOverrides.length===1?"exceção por conversa":"exceções por conversa"}`);
+ const examples=[...missingAgents.map(item=>`${agentName(item.name)} (${item.openrouter_id})`),...missingOverrides.map(item=>`${agentName(item.agent_name)} em ${item.group_name||item.user_name||"conversa"} (${item.openrouter_id})`)];
+ const preview=examples.slice(0,3).join(", ")+(examples.length>3?` e mais ${examples.length-3}`:"");
+ return {total,parts:parts.join(" e "),preview,missingAgents,missingOverrides};
+}
+function renderPlatformAlert(){
+ const navLink=document.querySelector('[data-page="agents"]');
+ const summary=unavailableModelSummary(state.unavailableModels);
+ if(navLink){
+  const existing=navLink.querySelector(".nav-alert-count");
+  if(existing)existing.remove();
+  if(summary){navLink.insertAdjacentHTML("beforeend",`<span class="nav-alert-count" title="Modelos indisponíveis no OpenRouter">${summary.total}</span>`);}
  }
- return [{id:"",name:options.length?"Selecione um modelo…":"Nenhum modelo com saída compatível"},...options];
+ const host=$("#platform-alert");
+ if(!host)return;
+ if(!summary||state.page==="agents"){host.hidden=true;host.innerHTML="";return;}
+ host.hidden=false;
+ host.innerHTML=`<div class="model-alert" role="alert"><div class="model-alert-body">${icon("info")}<div><strong>Atenção: ${esc(summary.parts)} usando modelo indisponível no OpenRouter</strong><p>Os seguintes modelos não apareceram na API do OpenRouter e provavelmente foram removidos: ${esc(summary.preview)}. Altere o modelo para evitar falhas.</p></div></div><div class="model-alert-actions">${button("go-agents-alert","Alterar modelos","sliders",true)}</div></div>`;
 }
-function refreshOverrideModels(){
- const model=$("#model_id");const value=model.value;
- model.outerHTML=select("model_id",modelOptions($("#agent_id").value,value),value,'required');
+function renderAgents(){const {agents,overrides}=state.data;const scoped=state.tab==="overrides";const summary=unavailableModelSummary({agents:agents.filter(item=>item.model_available===false),overrides:overrides.filter(item=>item.model_available===false)});
+ const alertBanner=summary?`<div class="model-alert" role="alert"><div class="model-alert-body">${icon("info")}<div><strong>${esc(summary.parts)} com modelo indisponível no OpenRouter</strong><p>Estes modelos não foram encontrados na API do OpenRouter e provavelmente foram removidos: ${esc(summary.preview)}. Substitua-os por modelos ativos.</p></div></div><div class="model-alert-actions">${summary.missingAgents.length?button("edit-agent","Alterar modelo",null,true,`data-id="${summary.missingAgents[0].id}"`):button("agent-tab","Ver exceções",null,true,'data-tab="overrides"')}</div></div>`:"";
+ let rows;
+ if(scoped){rows=overrides.map(item=>`<tr><td>${person(item.group_name||item.user_name||"Sem nome",item.group_id?"Grupo":"Usuário",item.group_id?"group":"user")}</td><td>${esc(agentName(item.agent_name))}</td><td><span class="mono">${esc(item.openrouter_id)}</span>${item.model_available===false?` <span class="subline">${badge("Indisponível no OpenRouter","red")}</span>`:""}</td><td><div class="row-actions">${button("edit-override",item.model_available===false?"Alterar modelo":"Editar",null,item.model_available===false,`data-id="${item.id}"`)}<button class="icon-button" data-action="delete-override" data-id="${item.id}" aria-label="Restaurar modelo padrão">${icon("trash")}</button></div></td></tr>`).join("");}
+ else{rows=agents.map(item=>`<tr><td>${person(agentName(item.name),item.name)}</td><td><strong>${esc(item.model_name)}</strong><span class="subline mono muted">${esc(item.openrouter_id)}</span>${item.model_available===false?`<span class="subline">${badge("Indisponível no OpenRouter","red")}</span>`:""}</td><td>${badge(item.model_managed||item.prompt_managed||item.disable_system_prompt?"Personalizado":"Padrão",item.model_managed||item.prompt_managed||item.disable_system_prompt?"green":"")}</td><td><div class="row-actions">${button("edit-agent",item.model_available===false?"Alterar modelo":"Configurar",null,item.model_available===false,`data-id="${item.id}"`)}${item.model_managed||item.prompt_managed||item.disable_system_prompt?`<button class="icon-button" data-action="reset-agent" data-id="${item.id}" title="Restaurar configuração original" aria-label="Restaurar configuração original">${icon("refresh")}</button>`:""}</div></td></tr>`).join("");}
+ const headers=scoped?["Conversa","Agente","Modelo",""]:["Agente","Modelo em uso","Configuração",""];
+ $("#page-content").innerHTML=`${alertBanner}<div class="tabs"><button class="tab ${!scoped?"active":""}" data-action="agent-tab" data-tab="defaults">Padrões <span class="tab-count">${agents.length}</span></button><button class="tab ${scoped?"active":""}" data-action="agent-tab" data-tab="overrides">Por conversa <span class="tab-count">${overrides.length}</span></button></div><section class="card">${rows?`<div class="table-scroll"><table><thead><tr>${headers.map(value=>`<th>${value}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`:empty(scoped?"Nenhuma exceção definida":"Nenhum agente encontrado",scoped?"Todas as conversas usam os modelos padrão. Defina uma exceção quando precisar.":"Os agentes são cadastrados na inicialização do Gork.","sliders")}</section>${note(scoped?"Uma configuração por conversa tem prioridade sobre o modelo padrão do agente.":"Alterações feitas aqui são preservadas após reiniciar o Gork. Exceções por conversa continuam tendo prioridade.")}`;
 }
-function renderModels(){const models=state.data.models;$("#page-content").innerHTML=`<section class="card"><div class="card-head"><div><h3>Catálogo de modelos</h3><p>Selecione estes modelos ao configurar seus agentes.</p></div><span class="count-label">${models.length} modelos</span></div>${models.length?`<div class="table-scroll"><table><thead><tr><th>Modelo</th><th>Identificador no OpenRouter</th></tr></thead><tbody>${models.map(item=>`<tr><td>${person(item.name,null)}</td><td class="mono">${esc(item.openrouter_id)}</td></tr>`).join("")}</tbody></table></div>`:empty("Seu catálogo está vazio","Adicione um modelo usando seu identificador no OpenRouter.")}</section>${note("O modelo precisa estar disponível na sua conta e suportar o recurso do agente: texto, imagem, áudio ou embedding.")}`;}
+function modelOptions(models,current=null){
+ const seen=new Set();const options=[];
+ const list=Array.isArray(models)?models:[];
+ if(current?.openrouter_id&&!list.some(item=>item.openrouter_id===current.openrouter_id)){
+  seen.add(current.openrouter_id);
+  const baseLabel=current.name&&current.name!==current.openrouter_id?`${current.name} · ${current.openrouter_id}`:current.openrouter_id;
+  const labelText=current.unavailable?`${baseLabel} (indisponível no OpenRouter)`:baseLabel;
+  options.push({id:current.openrouter_id,name:labelText});
+ }
+ for(const model of list){
+  if(!model?.openrouter_id||seen.has(model.openrouter_id))continue;
+  seen.add(model.openrouter_id);
+  const labelText=model.name&&model.name!==model.openrouter_id?`${model.name} · ${model.openrouter_id}`:model.openrouter_id;
+  options.push({id:model.openrouter_id,name:labelText});
+ }
+ return [{id:"",name:options.length?"Selecione um modelo…":"Nenhum modelo compatível encontrado"},...options];
+}
+function modelPickerMarkup(title,current=null){
+ return `<div class="field">${label(title,"openrouter_id")}<div class="model-search-row"><input id="model_search" type="search" class="picker-search" placeholder="Pesquisar modelo no OpenRouter…" autocomplete="off" aria-label="Pesquisar modelo no OpenRouter">${button("refresh-models","Atualizar","refresh",false,'type="button"')}</div>${select("openrouter_id",modelOptions([],current),current?.openrouter_id||"",'required')}<p id="model-picker-status" class="field-hint">Consultando modelos no OpenRouter…</p></div>`;
+}
+async function loadModelOptions(agentId,current=null,{q="",refresh=false}={}){
+ const request=(state.modelRequest||0)+1;state.modelRequest=request;
+ const agent=state.data.agents?.find(row=>row.id===Number(agentId));
+ const output=agent?.output_modality||"";
+ const statusNode=$("#model-picker-status");
+ if(statusNode)statusNode.textContent=refresh?"Atualizando catálogo do OpenRouter…":"Consultando modelos no OpenRouter…";
+ const params=new URLSearchParams({limit:"100"});
+ if(output)params.set("output_modality",output);
+ if(q.trim())params.set("q",q.trim());
+ if(refresh)params.set("refresh","true");
+ try{
+  const result=await api(`/models?${params}`);
+  if(request!==state.modelRequest)return;
+  const selectNode=$("#openrouter_id");if(!selectNode)return;
+  const selected=selectNode.value||current?.openrouter_id||"";
+  const keep=selected?{openrouter_id:selected,name:selected===current?.openrouter_id?current.name:selected,unavailable:selected===current?.openrouter_id&&Boolean(current?.unavailable)}:null;
+  const options=modelOptions(result.items||[],keep);
+  selectNode.innerHTML=options.map(item=>`<option value="${esc(item.id)}" ${String(item.id)===String(selected)?"selected":""}>${esc(item.name)}</option>`).join("");
+  if(statusNode){
+   const shown=(result.items||[]).length,total=result.total??shown;
+   statusNode.textContent=total===0?"Nenhum modelo compatível encontrado no OpenRouter.":shown<total?`Mostrando ${shown} de ${total} modelos compatíveis no OpenRouter. Refine a busca para ver mais.`:`${total} modelos compatíveis encontrados no OpenRouter.`;
+  }
+ }catch(error){
+  if(request!==state.modelRequest)return;
+  if(statusNode)statusNode.textContent=`Erro ao consultar OpenRouter: ${message(error)}`;
+ }
+}
+function formatUsd(value){
+ const amount=Number(value||0);
+ if(amount===0)return "US$ 0,00";
+ const digits=amount<0.01?6:amount<1?4:2;
+ return `US$ ${amount.toLocaleString("pt-BR",{minimumFractionDigits:digits,maximumFractionDigits:digits})}`;
+}
+function formatCompactNumber(value){
+ const num=Number(value||0);
+ return new Intl.NumberFormat("pt-BR",{notation:num>=1000?"compact":"standard",maximumFractionDigits:1}).format(num);
+}
+function formatDayShort(iso){const parts=String(iso||"").split("-");return parts.length===3?`${parts[2]}/${parts[1]}`:iso;}
+function formatDayFull(iso){const parts=String(iso||"").split("-");return parts.length===3?`${parts[2]}/${parts[1]}/${parts[0]}`:iso;}
+function renderDailyChartSvg(daily){
+ if(!daily.length||daily.every(item=>Number(item.cost||0)===0)){
+  return empty("Sem consumo no período","Nenhuma interação com custo registrado na janela selecionada.","chart");
+ }
+ const width=760,height=250,padL=76,padR=16,padT=18,padB=38;
+ const plotW=width-padL-padR,plotH=height-padT-padB;
+ const maxVal=Math.max(...daily.map(d=>Number(d.cost||0)),0.000001);
+ const ticks=4;
+ const grid=[];
+ for(let i=0;i<=ticks;i++){
+  const ratio=i/ticks,y=padT+plotH-(ratio*plotH),val=maxVal*ratio;
+  grid.push(`<line class="chart-grid" x1="${padL}" y1="${y.toFixed(1)}" x2="${width-padR}" y2="${y.toFixed(1)}"/><text class="chart-axis-text" x="${padL-8}" y="${(y+4).toFixed(1)}" text-anchor="end">${esc(formatUsd(val))}</text>`);
+ }
+ const step=plotW/daily.length;
+ const barW=Math.max(3,Math.min(34,step*0.72));
+ const labelEvery=Math.max(1,Math.ceil(daily.length/8));
+ const bars=[],labels=[];
+ daily.forEach((item,idx)=>{
+  const cost=Number(item.cost||0);
+  const barH=cost>0?Math.max(2,(cost/maxVal)*plotH):0;
+  const x=padL+idx*step+(step-barW)/2;
+  const y=padT+plotH-barH;
+  const info=`${formatDayFull(item.date)} · ${formatUsd(cost)} · ${item.interactions} interações · ${formatCompactNumber(item.tokens)} tokens`;
+  bars.push(`<rect class="chart-bar" tabindex="0" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="1" data-chart-info="${esc(info)}"><title>${esc(info)}</title></rect>`);
+  if(idx%labelEvery===0||idx===daily.length-1){
+   const lx=padL+idx*step+step/2;
+   labels.push(`<text class="chart-axis-text" x="${lx.toFixed(1)}" y="${height-12}" text-anchor="middle">${esc(formatDayShort(item.date))}</text>`);
+  }
+ });
+ return `<div class="chart-wrap"><svg class="usage-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Gráfico de consumo de créditos por dia">${grid.join("")}<line class="chart-axis" x1="${padL}" y1="${padT+plotH}" x2="${width-padR}" y2="${padT+plotH}"/>${bars.join("")}${labels.join("")}</svg></div><div class="chart-readout" id="daily-chart-readout"><span>Passe o mouse ou selecione uma barra para ver os detalhes do dia.</span><span>Total de dias: ${daily.length}</span></div>`;
+}
+function renderGroupChartSvg(byGroup){
+ if(!byGroup.length){
+  return empty("Sem consumo por grupo","Quando houver interações registradas em grupos ou conversas privadas, a distribuição aparecerá aqui.","group");
+ }
+ const top=byGroup.slice(0,12);
+ const maxVal=Math.max(...top.map(g=>Number(g.cost||0)),0.000001);
+ const width=760,rowH=34,padL=200,padR=145,padT=10,padB=10;
+ const height=padT+padB+top.length*rowH;
+ const plotW=width-padL-padR;
+ const rows=top.map((item,idx)=>{
+  const cost=Number(item.cost||0);
+  const barW=cost>0?Math.max(3,(cost/maxVal)*plotW):0;
+  const y=padT+idx*rowH;
+  const rawName=String(item.group_name||"Sem nome");
+  const shortName=rawName.length>26?rawName.slice(0,25)+"…":rawName;
+  const info=`${rawName} · ${formatUsd(cost)} (${item.share}%) · ${item.interactions} interações`;
+  const cls=item.is_dm?"chart-bar chart-bar-dm":"chart-bar";
+  return `<text class="chart-axis-text" x="${padL-10}" y="${y+20}" text-anchor="end">${esc(shortName)}</text><rect class="${cls}" tabindex="0" x="${padL}" y="${y+7}" width="${barW.toFixed(1)}" height="18" rx="1" data-chart-info="${esc(info)}"><title>${esc(info)}</title></rect><text class="chart-value-text" x="${(padL+barW+8).toFixed(1)}" y="${y+20}">${esc(formatUsd(cost))} (${Number(item.share||0).toFixed(1)}%)</text>`;
+ }).join("");
+ return `<div class="chart-wrap"><svg class="usage-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Gráfico de consumo de créditos por grupo">${rows}</svg></div>`;
+}
+function renderUsageShell(){
+ const periods=[{id:"7",name:"Últimos 7 dias"},{id:"14",name:"Últimos 14 dias"},{id:"30",name:"Últimos 30 dias"},{id:"90",name:"Últimos 90 dias"},{id:"365",name:"Último ano (365 dias)"}];
+ $("#page-content").innerHTML=`<section class="card"><div class="usage-filters">${field(label("Período","usage-days"),select("usage-days",periods,String(state.usageDays||30)))}${field(label("Filtrar por grupo","usage-group"),select("usage-group",[{id:"",name:"Todos os grupos e conversas"}],state.usageGroup||""))}</div></section><div id="usage-content">${loading}</div>${note("Os valores representam créditos consumidos no OpenRouter (em USD), calculados pelo custo real registrado ou pela tabela de preços do modelo. Datas no fuso de São Paulo.")}`;
+}
+async function loadUsage(){
+ if(state.page!=="usage"||!state.csrf)return;
+ const nav=state.navigation,request=(state.usageRequest||0)+1;state.usageRequest=request;
+ const params=new URLSearchParams({days:String(state.usageDays||30)});
+ if(state.usageGroup)params.set("group_id",state.usageGroup);
+ try{
+  const result=await api(`/usage?${params}`);
+  if(nav!==state.navigation||request!==state.usageRequest)return;
+  state.data.usage=result;
+  const groupSelect=$("#usage-group");
+  if(groupSelect){
+   const options=[{id:"",name:"Todos os grupos e conversas"},...result.by_group.filter(item=>item.group_id!=null).map(item=>({id:String(item.group_id),name:item.group_name}))];
+   groupSelect.innerHTML=options.map(item=>`<option value="${esc(item.id)}" ${String(item.id)===String(state.usageGroup||"")?"selected":""}>${esc(item.name)}</option>`).join("");
+  }
+  const s=result.summary;
+  const tableRows=result.by_group.map(item=>`<tr><td>${person(item.group_name,item.is_dm?"Conversa privada":`Grupo #${item.group_id}`,item.is_dm?"user":"group")}</td><td>${item.interactions.toLocaleString("pt-BR")}</td><td>${formatCompactNumber(item.tokens)}</td><td class="mono">${esc(formatUsd(item.cost))}</td><td>${Number(item.share||0).toFixed(1)}%</td></tr>`).join("");
+  $("#usage-content").innerHTML=`<div class="usage-kpis"><div class="kpi-card"><span class="kpi-label">Total consumido</span><strong class="kpi-value">${esc(formatUsd(s.total_cost))}</strong><span class="kpi-sub">${esc(formatDayFull(result.start_date))} – ${esc(formatDayFull(result.end_date))}</span></div><div class="kpi-card"><span class="kpi-label">Média diária</span><strong class="kpi-value">${esc(formatUsd(s.average_daily_cost))}</strong><span class="kpi-sub">nos últimos ${result.days} dias</span></div><div class="kpi-card"><span class="kpi-label">Interações</span><strong class="kpi-value">${s.total_interactions.toLocaleString("pt-BR")}</strong><span class="kpi-sub">${s.active_groups} grupos ativos</span></div><div class="kpi-card"><span class="kpi-label">Tokens processados</span><strong class="kpi-value">${esc(formatCompactNumber(s.total_tokens))}</strong><span class="kpi-sub">entrada + saída</span></div></div><div class="usage-charts"><section class="card"><div class="card-head"><div><h3>Consumo de créditos por dia</h3><p>${state.usageGroup?"Filtrado pelo grupo selecionado.":"Soma diária de todos os grupos e conversas privadas."}</p></div><span class="count-label">${result.days} dias</span></div>${renderDailyChartSvg(result.daily)}</section><section class="card"><div class="card-head"><div><h3>Consumo de créditos por grupo</h3><p>Distribuição do consumo total no período selecionado.</p></div><span class="count-label">${result.by_group.length} origens</span></div>${renderGroupChartSvg(result.by_group)}${tableRows?`<div class="table-scroll"><table><thead><tr><th>Grupo / Origem</th><th>Interações</th><th>Tokens</th><th>Consumo</th><th>Participação</th></tr></thead><tbody>${tableRows}</tbody></table></div>`:""}</section></div>`;
+ }catch(error){if(nav===state.navigation&&request===state.usageRequest)$("#usage-content").innerHTML=errorState(error);}
+}
 function renderBlacklist(){const entries=state.data.entries;$("#page-content").innerHTML=`<section class="card"><div class="card-head"><div><h3>Usuários com restrições</h3><p>Bloqueios são aplicados em conversas privadas e grupos.</p></div><span class="count-label">${entries.length} registros</span></div>${entries.length?`<div class="table-scroll"><table><thead><tr><th>Usuário</th><th>Recursos bloqueados</th><th></th></tr></thead><tbody>${entries.map(item=>`<tr><td>${person(item.name,item.phone_number||item.src_id)}</td><td>${item.features.length?`<div class="tags">${item.features.map(value=>`<span class="tag">${esc(value)}</span>`).join("")}</div>`:badge("Todos os recursos","red")}</td><td><div class="row-actions">${button("edit-blacklist","Editar",null,false,`data-id="${item.user_id}"`)}${button("delete-blacklist","Desbloquear",null,false,`data-id="${item.user_id}"`)}</div></td></tr>`).join("")}</tbody></table></div>`:empty("Nenhum usuário bloqueado","Os usuários autorizados podem usar os recursos liberados nas permissões.","shield")}</section>`;}
 function scopeName(item){if(item.user_id&&item.group_id)return `${item.user_name||"Usuário #"+item.user_id} em ${item.group_name||"Grupo #"+item.group_id}`;return item.group_id?item.group_name||"Grupo #"+item.group_id:item.user_id?item.user_name||"Usuário #"+item.user_id:"Todos os usuários e grupos";}
 function formatDate(value){return value?new Intl.DateTimeFormat("pt-BR",{dateStyle:"short",timeStyle:"short"}).format(new Date(value)):"Sem prazo";}
@@ -298,9 +409,9 @@ function input(id,placeholder="",value="",extra=""){return `<input id="${id}" na
 function select(id,options,value="",extra=""){return `<select id="${id}" name="${id}" ${extra}>${options.map(item=>`<option value="${esc(item.id)}" ${String(item.id)===String(value)?"selected":""}>${esc(item.name)}</option>`).join("")}</select>`;}
 const checkbox = (id,title,description,checked=false)=>`<div class="check-row"><input id="${id}" name="${id}" type="checkbox" ${checked?"checked":""}><label for="${id}">${title}${description?`<span>${description}</span>`:""}</label></div>`;
 function editor(title,html,save,saveLabel="Salvar alterações"){state.editor=save;$("#dialog-title").textContent=title;$("#editor-fields").innerHTML=html;$("#editor-error").hidden=true;$("#save-editor").textContent=saveLabel;$("#save-editor").disabled=false;$("#editor").showModal();}
-function closeEditor(){ $("#editor").close();state.editor=null; }
+function closeEditor(){ $("#editor").close();state.editor=null;state.modelPicker=null; }
 $("#close-editor").addEventListener("click",closeEditor);$("#cancel-editor").addEventListener("click",closeEditor);
-$("#editor").addEventListener("close",()=>{state.editor=null;});
+$("#editor").addEventListener("close",()=>{state.editor=null;state.modelPicker=null;});
 $("#editor-form").addEventListener("submit",async event=>{event.preventDefault();const save=state.editor;if(!save)return;$("#save-editor").disabled=true;$("#editor-error").hidden=true;try{const result=await save(new FormData(event.target));closeEditor();toast(typeof result==="string"?result:"Configuração salva.");if(state.page==="users"||state.page==="groups")await loadDirectory();else await loadPage();}catch(error){$("#editor-error").textContent=message(error);$("#editor-error").hidden=false;}finally{$("#save-editor").disabled=false;}});
 function confirmAction(title,text,action,saveLabel="Confirmar"){editor(title,`<p class="confirm-text">${esc(text)}</p>`,action,saveLabel);}
 async function directoryPicker(kind,id,chosen=null){const result=await api(`/directory/${kind}?limit=30`);return pickerMarkup(kind,id,result.items,chosen);}
@@ -308,14 +419,18 @@ function pickerMarkup(kind,id,items,chosen){if(chosen&&!items.some(item=>item.id
 async function accessEditor(id){const kind=state.page==="users"?"user":"group";const item=state.data.directory.items.find(row=>row.id===id);editor(`Acesso de ${item.name||"cadastro"}`,`<p class="form-info">${esc(item.phone_number||item.src_id)}</p>${checkbox("allowed","Autorizar na whitelist","Permite que este cadastro use o Gork.",item.allowed)}${checkbox("is_admin","Perfil de administrador","Marca este cadastro como administrador na whitelist.",item.is_admin)}${kind==="group"?checkbox("auto_message","Respostas automáticas","Permite que o Gork participe da conversa sem uma menção direta.",item.auto_message):""}`,async data=>{await api(`/whitelist/${kind}/${id}`,{method:"PUT",body:JSON.stringify({allowed:data.has("allowed"),is_admin:data.has("is_admin")})});if(kind==="group")await api(`/groups/${id}`,{method:"PATCH",body:JSON.stringify({auto_message:data.has("auto_message")})});});}
 function userEditor(){editor("Adicionar usuário",field(label("Nome","name"),input("name","Nome do usuário","",'required maxlength="255"'))+field(label("Telefone","phone_number"),input("phone_number","5511999999999","",'type="tel"'),"Código do país + DDD + número, somente dígitos.")+field(label("LID (opcional)","lid"),input("lid","Identificador do WhatsApp"),"Informe o telefone ou LID. A autorização pode ser feita após o cadastro."),async data=>{const phone=String(data.get("phone_number")).replace(/[^\d+]/g,"");await api("/users",{method:"POST",body:JSON.stringify({name:data.get("name"),phone_number:phone||null,lid:data.get("lid")||null})});},"Adicionar usuário");}
 function groupEditor(){editor("Adicionar grupo",field(label("Nome do grupo","name"),input("name","Nome do grupo","",'required maxlength="255"'))+field(label("Identificador do grupo","group_jid"),input("group_jid","120363000000000000@g.us","",'required'),"Você também pode sincronizar os grupos da conta conectada."),async data=>{await api("/groups",{method:"POST",body:JSON.stringify(Object.fromEntries(data))});},"Adicionar grupo");}
-async function agentEditor(id){const item=state.data.agents.find(row=>row.id===id);const options=modelOptions(item.id,item.model_id);editor(agentName(item.name),`<p class="form-info">Esta configuração é usada quando a conversa não tem uma exceção própria.</p>`+field(label("Modelo padrão","model_id"),select("model_id",options,item.model_id,'required'))+checkbox("disable_system_prompt","Desativar envio do prompt","Envia apenas a mensagem do usuário e os anexos, sem as instruções do agente.",item.disable_system_prompt)+`<details class="prompt-toggle"><summary>Instruções do agente</summary>${field(label("Instruções","prompt"),`<textarea class="prompt-editor" name="prompt" id="prompt" spellcheck="false" maxlength="100000">${esc(item.prompt)}</textarea>`,"As alterações serão preservadas após reiniciar.")}</details>`,async data=>{const payload={};if(data.has("disable_system_prompt")!==Boolean(item.disable_system_prompt))payload.disable_system_prompt=data.has("disable_system_prompt");if(Number(data.get("model_id"))!==item.model_id)payload.model_id=Number(data.get("model_id"));if(data.get("prompt")!==item.prompt)payload.prompt=data.get("prompt");if(Object.keys(payload).length)await api(`/agents/${id}`,{method:"PATCH",body:JSON.stringify(payload)});});}
-function modelEditor(){editor("Adicionar modelo",field(label("Nome de exibição","name"),input("name","Ex.: Meu modelo de texto","",'required maxlength="255"'))+field(label("Identificador no OpenRouter","openrouter_id"),input("openrouter_id","provedor/nome-do-modelo","",'required maxlength="255"'),"Use o identificador exato do modelo disponível na sua conta."),async data=>{await api("/models",{method:"POST",body:JSON.stringify(Object.fromEntries(data))});},"Adicionar modelo");}
-async function overrideEditor(item=null){if(!state.data.agents){const [agents,models]=await Promise.all([api("/agents"),api("/models")]);state.data.agents=agents;state.data.models=models;}
+async function agentEditor(id){const item=state.data.agents.find(row=>row.id===id);const current={openrouter_id:item.openrouter_id,name:item.model_name,unavailable:item.model_available===false};state.modelPicker={agentId:item.id,current};const unavailableWarning=current.unavailable?`<div class="model-alert" role="alert"><div class="model-alert-body">${icon("info")}<div><strong>Modelo atual indisponível no OpenRouter</strong><p>O modelo <span class="mono">${esc(item.openrouter_id)}</span> não aparece mais na API do OpenRouter e provavelmente foi removido. Escolha um novo modelo abaixo.</p></div></div></div>`:"";editor(agentName(item.name),`${unavailableWarning}<p class="form-info">Esta configuração é usada quando a conversa não tem uma exceção própria.</p>`+modelPickerMarkup("Modelo padrão",current)+checkbox("disable_system_prompt","Desativar envio do prompt","Envia apenas a mensagem do usuário e os anexos, sem as instruções do agente.",item.disable_system_prompt)+`<details class="prompt-toggle"><summary>Instruções do agente</summary>${field(label("Instruções","prompt"),`<textarea class="prompt-editor" name="prompt" id="prompt" spellcheck="false" maxlength="100000">${esc(item.prompt)}</textarea>`,"As alterações serão preservadas após reiniciar.")}</details>`,async data=>{const payload={};if(data.has("disable_system_prompt")!==Boolean(item.disable_system_prompt))payload.disable_system_prompt=data.has("disable_system_prompt");if(data.get("openrouter_id")&&data.get("openrouter_id")!==item.openrouter_id)payload.openrouter_id=data.get("openrouter_id");if(data.get("prompt")!==item.prompt)payload.prompt=data.get("prompt");if(Object.keys(payload).length)await api(`/agents/${id}`,{method:"PATCH",body:JSON.stringify(payload)});});await loadModelOptions(item.id,current);}
+async function overrideEditor(item=null){if(!state.data.agents){state.data.agents=await api("/agents");}
  const kind=item?.group_id?"group":"user";const chosen=item?{id:item.group_id||item.user_id,name:item.group_name||item.user_name}:null;
  const picker=await directoryPicker(kind,"target_id",chosen);
- editor("Modelo por conversa",field(label("Agente","agent_id"),select("agent_id",state.data.agents.map(row=>({id:row.id,name:agentName(row.name)})),item?.agent_id))+field(label("Aplicar a","scope"),select("scope",[{id:"user",name:"Usuário"},{id:"group",name:"Grupo"}],kind))+`<div id="target-picker">${picker}</div>`+field(label("Modelo","model_id"),select("model_id",modelOptions(item?.agent_id||state.data.agents[0]?.id,item?.model_id),item?.model_id,'required')),async data=>{await api("/overrides",{method:"POST",body:JSON.stringify({agent_id:Number(data.get("agent_id")),model_id:Number(data.get("model_id")),user_id:data.get("scope")==="user"?Number(data.get("target_id")):null,group_id:data.get("scope")==="group"?Number(data.get("target_id")):null})});});
+ const initialAgentId=item?.agent_id||state.data.agents[0]?.id;
+ const current=item?{openrouter_id:item.openrouter_id,name:item.model_name||item.openrouter_id,unavailable:item.model_available===false}:null;
+ state.modelPicker={agentId:initialAgentId,current};
+ const unavailableWarning=current?.unavailable?`<div class="model-alert" role="alert"><div class="model-alert-body">${icon("info")}<div><strong>Modelo atual indisponível no OpenRouter</strong><p>O modelo <span class="mono">${esc(item.openrouter_id)}</span> não aparece mais na API do OpenRouter e provavelmente foi removido. Escolha um novo modelo abaixo.</p></div></div></div>`:"";
+ editor("Modelo por conversa",unavailableWarning+field(label("Agente","agent_id"),select("agent_id",state.data.agents.map(row=>({id:row.id,name:agentName(row.name)})),initialAgentId))+field(label("Aplicar a","scope"),select("scope",[{id:"user",name:"Usuário"},{id:"group",name:"Grupo"}],kind))+`<div id="target-picker">${picker}</div>`+modelPickerMarkup("Modelo",current),async data=>{await api("/overrides",{method:"POST",body:JSON.stringify({agent_id:Number(data.get("agent_id")),openrouter_id:data.get("openrouter_id"),user_id:data.get("scope")==="user"?Number(data.get("target_id")):null,group_id:data.get("scope")==="group"?Number(data.get("target_id")):null})});});
  // Editing changes the same agent/scope; prevent accidentally leaving the old rule active.
  if(item){$("#scope").disabled=true;$("#agent_id").disabled=true;$("#target_id").disabled=true;$(".picker-search",$("#target-picker")).disabled=true;const originalSave=state.editor;state.editor=data=>{data.set("scope",kind);data.set("agent_id",item.agent_id);data.set("target_id",chosen.id);return originalSave(data);};}
+ await loadModelOptions(initialAgentId,current);
 }
 async function blacklistEditor(item=null){const chosen=item?{id:item.user_id,name:item.name,src_id:item.src_id}:null;const picker=await directoryPicker("user","user_id",chosen);const catalog=state.data.catalog||[];
  editor(item?"Editar bloqueio":"Bloquear usuário",picker+checkbox("all_features","Bloquear todos os recursos","Desmarque para escolher apenas alguns recursos.",!item?.features?.length)+`<div id="feature-options" class="feature-grid" ${!item?.features?.length?"hidden":""}>${catalog.map(command=>`<div class="feature-option"><input type="checkbox" name="features" id="feature-${esc(command.id)}" value="${esc(command.id)}" ${item?.features?.includes(command.id)?"checked":""}><label for="feature-${esc(command.id)}">${esc(command.id==="interaction"?"Conversas":command.id==="mcp"?"Consultas MCP":"!"+command.id)}</label></div>`).join("")}</div>`,async data=>{const features=data.has("all_features")?[]:data.getAll("features");if(!data.has("all_features")&&!features.length)throw new Error("Selecione ao menos um recurso ou marque o bloqueio completo.");await api("/blacklist",{method:"PUT",body:JSON.stringify({user_id:Number(data.get("user_id")),features})});});
@@ -328,16 +443,18 @@ async function commandEditor(item=null){const scope=item?.user_id&&item?.group_i
 }
 function localDate(value){const date=new Date(value);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);}
 async function commandTargets(scope,item=null){let html="";if(["user","both"].includes(scope))html+=await directoryPicker("user","user_id",item?.user_id?{id:item.user_id,name:item.user_name}:null);if(["group","both"].includes(scope))html+=await directoryPicker("group","group_id",item?.group_id?{id:item.group_id,name:item.group_name}:null);if($("#command-targets"))$("#command-targets").innerHTML=html;}
-let searchTimer, pickerTimer;
+let searchTimer, pickerTimer, modelSearchTimer;
 document.addEventListener("input",event=>{
  if(event.target.id==="ban-search"){clearTimeout(searchTimer);state.q=event.target.value;state.offset=0;searchTimer=setTimeout(loadBans,250);}
  if(event.target.id==="directory-search"){clearTimeout(searchTimer);state.q=event.target.value;state.offset=0;searchTimer=setTimeout(()=>loadDirectory().catch(error=>toast(message(error))),250);}
+ if(event.target.id==="model_search"&&state.modelPicker){const query=event.target.value;clearTimeout(modelSearchTimer);modelSearchTimer=setTimeout(()=>loadModelOptions(state.modelPicker.agentId,state.modelPicker.current,{q:query}),250);}
  if(event.target.dataset.picker){const {picker,kind}=event.target.dataset;const query=event.target.value;clearTimeout(pickerTimer);pickerTimer=setTimeout(async()=>{try{const result=await api(`/directory/${kind}?q=${encodeURIComponent(query)}&limit=30`);const target=$("#"+picker);if(!target)return;target.innerHTML=`<option value="">Selecione…</option>`+result.items.map(item=>`<option value="${item.id}">${esc(item.name||"Sem nome")} · ${esc(item.phone_number||item.src_id||"#"+item.id)}</option>`).join("");}catch(error){toast(message(error));}},250);}
 });
 document.addEventListener("change",async event=>{try{
- if(event.target.id==="agent_id"&&$("#model_id"))refreshOverrideModels();
+ if(event.target.id==="agent_id"&&$("#openrouter_id")&&state.modelPicker){state.modelPicker.agentId=Number(event.target.value);if($("#model_search"))$("#model_search").value="";await loadModelOptions(state.modelPicker.agentId,state.modelPicker.current);}
+ if(event.target.id==="usage-days"){state.usageDays=Number(event.target.value)||30;await loadUsage();}
+ if(event.target.id==="usage-group"){state.usageGroup=event.target.value;await loadUsage();}
  if(event.target.id==="ban-view"){state.banView=event.target.value;state.offset=0;await loadBans();}
- if(event.target.id==="data-period")$("#data-dates").hidden=event.target.value!=="custom";
  if(event.target.id==="sync-history"){$("#history-options").hidden=!event.target.checked;}
  if(event.target.id==="sync-period"){$("#sync-dates").hidden=event.target.value!=="custom";}
  if(event.target.id==="all_features")$("#feature-options").hidden=event.target.checked;
@@ -350,10 +467,6 @@ document.addEventListener("click",async event=>{const node=event.target.closest(
  case "bans-next":state.offset+=30;await loadBans();break;
  case "cancel-ban-poll":confirmAction("Cancelar votação?","Os votos desta enquete não serão apurados e ela não aplicará um banimento. A enquete continuará visível no WhatsApp.",async()=>{await api(`/bans/${id}/cancel`,{method:"POST"});state.offset=0;},"Cancelar votação");break;
  case "revoke-ban":confirmAction("Encerrar banimento?","Este período de banimento será encerrado. Se houver outros bans ativos para o mesmo membro neste grupo, encerre-os também para liberar as mensagens. As mensagens já excluídas não são recuperadas.",async()=>{await api(`/bans/${id}/revoke`,{method:"POST"});state.offset=0;},"Encerrar ban");break;
- case "data-prev":state.dataOffset=Math.max(0,state.dataOffset-30);await loadData();break;
- case "data-next":state.dataOffset+=30;await loadData();break;
- case "data-index":state.dataOffset=0;await loadData(true);break;
- case "data-retry":await loadData();break;
  case "retry":await loadPage();break;
  case "refresh-connection":await refreshConnection();break;
  case "start-connection":await api("/connection/start",{method:"POST"});await refreshConnection();break;
@@ -367,7 +480,9 @@ document.addEventListener("click",async event=>{const node=event.target.closest(
  case "edit-access":await accessEditor(id);break;
  case "prev-page":state.offset=Math.max(0,state.offset-30);await loadDirectory();break;
  case "next-page":state.offset+=30;await loadDirectory();break;
- case "new-model":modelEditor();break;
+ case "refresh-models":if(state.modelPicker)await loadModelOptions(state.modelPicker.agentId,state.modelPicker.current,{q:$("#model_search")?.value||"",refresh:true});break;
+ case "refresh-usage":await loadUsage();break;
+ case "go-agents-alert":{const hasAgents=state.unavailableModels.agents.length>0;state.tab=hasAgents?"defaults":"overrides";location.hash="#agents";break;}
  case "new-mcp":await mcpEditor();break;
  case "edit-mcp":await mcpEditor(id);break;
  case "sync-mcp":try{const result=await api(`/mcps/${id}/sync`,{method:"POST"});toast(`MCP conectado: ${result.tools.length} ferramentas encontradas.`);}finally{await loadPage();}break;
@@ -387,5 +502,7 @@ document.addEventListener("click",async event=>{const node=event.target.closest(
  }
  }catch(error){toast(message(error));}finally{if(node.isConnected&&!(action==="start-connection"&&state.connection?.status==="WORKING"))node.disabled=false;}});
 window.addEventListener("hashchange",navigate);
+document.addEventListener("mouseover",event=>{const bar=event.target.closest?.("[data-chart-info]");if(!bar)return;const readout=$("#daily-chart-readout");if(readout&&bar.closest(".card")?.contains(readout))readout.innerHTML=`<strong>${esc(bar.dataset.chartInfo)}</strong>`;});
+document.addEventListener("focusin",event=>{const bar=event.target.closest?.("[data-chart-info]");if(!bar)return;const readout=$("#daily-chart-readout");if(readout&&bar.closest(".card")?.contains(readout))readout.innerHTML=`<strong>${esc(bar.dataset.chartInfo)}</strong>`;});
 window.addEventListener("pagehide",()=>{stopPolling();clearQr();});
 boot();

@@ -81,29 +81,28 @@ class BlacklistInput(Input):
 
 class AgentInput(Input):
     model_id: int | None = Field(default=None, gt=0)
+    openrouter_id: str | None = Field(default=None, min_length=3, max_length=255, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:/-]+$")
     prompt: str | None = Field(default=None, min_length=1, max_length=100000)
     disable_system_prompt: bool | None = None
 
     @model_validator(mode="after")
     def has_change(self):
-        if self.model_id is None and self.prompt is None and self.disable_system_prompt is None:
+        if self.model_id is None and self.openrouter_id is None and self.prompt is None and self.disable_system_prompt is None:
             raise ValueError("Informe um modelo ou instruções.")
         return self
 
 
-class ModelInput(Input):
-    name: str = Field(min_length=1, max_length=255)
-    openrouter_id: str = Field(min_length=3, max_length=255, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:/-]+$")
-
-
 class OverrideInput(Input):
     agent_id: int = Field(gt=0)
-    model_id: int = Field(gt=0)
+    model_id: int | None = Field(default=None, gt=0)
+    openrouter_id: str | None = Field(default=None, min_length=3, max_length=255, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:/-]+$")
     user_id: int | None = Field(default=None, gt=0)
     group_id: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def one_scope(self):
+        if self.model_id is None and self.openrouter_id is None:
+            raise ValueError("Escolha um modelo.")
         if (self.user_id is None) == (self.group_id is None):
             raise ValueError("Escolha um usuário ou um grupo.")
         return self
