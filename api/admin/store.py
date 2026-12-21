@@ -4,11 +4,13 @@ from fastapi import HTTPException
 from sqlalchemy import delete, func, or_, select
 
 from database.models.base import BlackList, Group, User, WhiteList
-from database.models.manager import Agent, DisabledCommand, Model, ModelConversation
+from database.models.manager import Agent, DisabledCommand, Model, ModelConversation, ModelPrice
 from database.operations.base import BlackListRepository
 from database.operations.manager import ModelConversationRepository
 from database.operations.manager.disabled_command import normalize_command
 from api.routes.webhook.waha.handles.core import COMMANDS
+from services.model_pricing import model_price_values
+from services.openrouter_catalog import find_openrouter_model
 
 
 def commands_catalog() -> list[dict]:
@@ -97,11 +99,42 @@ async def save_blacklist(db, data):
     return {"user_id": data.user_id, "features": features}
 
 
+async def resolve_model(db, *, model_id: int | None = None, openrouter_id: str | None = None) -> Model:
+    if openrouter_id is not None:
+        normalized = openrouter_id.strip()
+        existing = await db.scalar(
+            select(Model).where(Model.openrouter_id == normalized).order_by(Model.id).limit(1)
+        )
+        if existing is not None:
+            return existing
+        try:
+            entry = await find_openrouter_model(normalized)
+        except Exception:
+            raise HTTPException(502, "Não foi possível consultar o catálogo de modelos no OpenRouter.") from None
+        if entry is None:
+            raise HTTPException(404, "Modelo não encontrado no OpenRouter.")
+        model = Model(
+            name=entry["name"],
+            openrouter_id=entry["openrouter_id"],
+            metadata_=entry["metadata"],
+        )
+        db.add(model)
+        await db.flush()
+        pricing = entry.get("pricing")
+        if isinstance(pricing, dict) and pricing:
+            db.add(ModelPrice(**model_price_values(model.id, pricing)))
+            await db.flush()
+        return model
+    if model_id is not None:
+        return await get_entity(db, Model, model_id)
+    raise HTTPException(422, "Escolha um modelo.")
+
+
 async def save_agent(db, identifier: int, data):
     agent = await get_entity(db, Agent, identifier, lock=True)
-    if data.model_id is not None:
-        await get_entity(db, Model, data.model_id)
-        agent.model_id, agent.model_managed = data.model_id, True
+    if data.openrouter_id is not None or data.model_id is not None:
+        model = await resolve_model(db, model_id=data.model_id, openrouter_id=data.openrouter_id)
+        agent.model_id, agent.model_managed = model.id, True
     if data.prompt is not None:
         agent.prompt, agent.prompt_managed = data.prompt, True
     if data.disable_system_prompt is not None:
@@ -112,16 +145,16 @@ async def save_agent(db, identifier: int, data):
 
 async def save_override(db, data):
     await get_entity(db, Agent, data.agent_id, lock=True)
-    await get_entity(db, Model, data.model_id)
+    model = await resolve_model(db, model_id=data.model_id, openrouter_id=data.openrouter_id)
     if data.user_id is not None:
         await get_entity(db, User, data.user_id)
     else:
         await get_entity(db, Group, data.group_id)
     repo = ModelConversationRepository(db)
     if data.group_id is not None:
-        result = await repo.upsert_for_group(data.group_id, data.agent_id, data.model_id)
+        result = await repo.upsert_for_group(data.group_id, data.agent_id, model.id)
     else:
-        result = await repo.upsert_for_user(data.user_id, data.agent_id, data.model_id)
+        result = await repo.upsert_for_user(data.user_id, data.agent_id, model.id)
     return {"id": result.id}
 
 

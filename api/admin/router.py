@@ -12,10 +12,11 @@ from api.admin import synchronization
 from api.admin.dependencies import get_db
 from api.admin.schemas import SyncInput, TestSettings
 from services.setup import settings, save_test_settings
-from services.model_capabilities import agent_output, model_catalog
+from services.model_capabilities import agent_output
+from services.openrouter_catalog import get_available_openrouter_ids, search_openrouter_models
 from api.admin.auth import COOKIE_NAME, SESSION_SECONDS, create_session, csrf_token, password, require_admin
 from api.admin.schemas import (AgentInput, BlacklistInput, CommandInput, GroupInput, GroupSettings,
-                               Login, ModelInput, OverrideInput, PairingCode, UserInput, WhitelistInput)
+                               Login, OverrideInput, PairingCode, UserInput, WhitelistInput)
 from database.models.base import BlackList, Group, User, WhiteList
 from database.models.manager import Agent, DisabledCommand, Model, ModelConversation
 from database.operations.base import GroupRepository, UserRepository
@@ -193,7 +194,15 @@ async def agents(db=Depends(get_db)):
     result = await db.execute(select(Agent.id, Agent.name, Agent.prompt, Agent.model_id,
                                     Agent.model_managed, Agent.prompt_managed, Agent.disable_system_prompt, Model.name.label("model_name"),
                                     Model.openrouter_id).join(Model, Model.id == Agent.model_id).order_by(Agent.name))
-    return [dict(row, output_modality=agent_output(row["name"])) for row in result.mappings()]
+    available_ids = await get_available_openrouter_ids()
+    return [
+        dict(
+            row,
+            output_modality=agent_output(row["name"]),
+            model_available=None if available_ids is None else (row["openrouter_id"].strip() in available_ids),
+        )
+        for row in result.mappings()
+    ]
 
 
 @api.patch("/agents/{identifier}")
@@ -212,31 +221,40 @@ async def reset_agent(identifier: int, db=Depends(get_db)):
 
 
 @api.get("/models")
-async def models(db=Depends(get_db)):
-    result = await db.execute(select(Model).order_by(Model.name, Model.id))
-    return model_catalog(result.scalars().all())
-
-
-@api.post("/models", status_code=201)
-async def create_model(data: ModelInput, db=Depends(get_db)):
-    existing = await db.scalar(select(Model).where(Model.openrouter_id == data.openrouter_id).limit(1))
-    if existing:
-        raise HTTPException(409, "Esse modelo já está cadastrado.")
-    item = Model(**data.model_dump())
-    db.add(item)
-    await db.commit()
-    return {"id": item.id}
+async def models(
+    q: str = Query("", max_length=200),
+    output_modality: Literal["text", "image", "audio", "video"] | None = Query(None),
+    limit: int = Query(100, ge=1, le=200),
+    refresh: bool = Query(False),
+):
+    try:
+        return await search_openrouter_models(
+            q=q,
+            output_modality=output_modality,
+            limit=limit,
+            force_refresh=refresh,
+        )
+    except Exception:
+        raise HTTPException(502, "Não foi possível consultar os modelos no OpenRouter.") from None
 
 
 @api.get("/overrides")
 async def overrides(db=Depends(get_db)):
     result = await db.execute(select(ModelConversation.id, ModelConversation.agent_id,
         ModelConversation.model_id, ModelConversation.user_id, ModelConversation.group_id,
-        Agent.name.label("agent_name"), Model.openrouter_id, User.name.label("user_name"), Group.name.label("group_name"))
+        Agent.name.label("agent_name"), Model.name.label("model_name"), Model.openrouter_id,
+        User.name.label("user_name"), Group.name.label("group_name"))
         .join(Agent, Agent.id == ModelConversation.agent_id).join(Model, Model.id == ModelConversation.model_id)
         .outerjoin(User, User.id == ModelConversation.user_id).outerjoin(Group, Group.id == ModelConversation.group_id)
         .order_by(ModelConversation.id.desc()))
-    return [dict(row) for row in result.mappings()]
+    available_ids = await get_available_openrouter_ids()
+    return [
+        dict(
+            row,
+            model_available=None if available_ids is None else (row["openrouter_id"].strip() in available_ids),
+        )
+        for row in result.mappings()
+    ]
 
 
 @api.post("/overrides")
@@ -278,9 +296,9 @@ async def remove_command(identifier: int, db=Depends(get_db)):
     return {"ok": True}
 
 
-from api.admin.data import router as data_router
 from api.admin.bans import router as bans_router
+from api.admin.usage import router as usage_router
 
-api.include_router(data_router)
 api.include_router(bans_router)
+api.include_router(usage_router)
 router.include_router(api)
