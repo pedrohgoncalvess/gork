@@ -79,6 +79,20 @@ async def get_models() -> list[dict]:
         return payload.get("data", [])
 
 
+async def get_credits() -> dict:
+    """Return account-level credit totals and usage from OpenRouter."""
+    headers = {"Authorization": f"Bearer {get_env_var('OPENROUTER_KEY')}"}
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.get(
+            f"{OPENROUTER_ENDPOINT}/credits",
+            headers=headers,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        data = payload.get("data")
+        return data if isinstance(data, dict) else {}
+
+
 async def get_video_models() -> list[dict]:
     headers = {"Authorization": f"Bearer {get_env_var('OPENROUTER_KEY')}"}
     async with httpx.AsyncClient(timeout=30) as client:

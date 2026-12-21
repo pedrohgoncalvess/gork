@@ -24,7 +24,7 @@ const paths = {
 };
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.settings}</svg>`;
 document.querySelectorAll("[data-icon]").forEach(node => { node.innerHTML = icon(node.dataset.icon); });
-const state = {page:"connection", csrf:null, q:"", offset:0, poll:null, qrUrl:null, qrAt:0, connection:null, mode:"qr", code:null, editor:null, data:{}, tab:"defaults", navigation:0, modelPicker:null, usageDays:30, usageGroup:"", unavailableModels:{agents:[],overrides:[]}};
+const state = {page:"connection", csrf:null, q:"", offset:0, poll:null, qrUrl:null, qrAt:0, connection:null, mode:"qr", code:null, editor:null, data:{}, tab:"defaults", navigation:0, modelPicker:null, usageDays:30, usageGroup:"", usageUser:"", usageAgent:"", unavailableModels:{agents:[],overrides:[]}};
 const titles = {connection:["CONEXÃO","WhatsApp","Vincule seu celular e acompanhe a conexão do Gork."],users:["ACESSOS","Usuários","Defina quem pode conversar com o Gork e acessar seus recursos."],groups:["ACESSOS","Grupos","Gerencie os grupos autorizados e as respostas automáticas."],blacklist:["ACESSOS","Blacklist","Controle bloqueios completos ou restrinja recursos por usuário."],agents:["CONFIGURAÇÃO","Agentes","Ajuste os modelos e as instruções de cada agente."],commands:["CONFIGURAÇÃO","Permissões de comandos","Defina restrições por comando, usuário ou grupo."],usage:["CONSUMO","Consumo de créditos","Acompanhe o consumo diário e a distribuição de créditos por grupo."]};
 const loading = '<div class="loading" role="status"><span class="spinner"></span>Carregando…</div>';
 titles.mcps = ["CONFIGURAÇÃO", "Servidores MCP", "Cadastre os serviços que o Gork pode consultar por ferramentas."];
@@ -322,6 +322,26 @@ function renderDailyChartSvg(daily){
  });
  return `<div class="chart-wrap"><svg class="usage-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Gráfico de consumo de créditos por dia">${grid.join("")}<line class="chart-axis" x1="${padL}" y1="${padT+plotH}" x2="${width-padR}" y2="${padT+plotH}"/>${bars.join("")}${labels.join("")}</svg></div><div class="chart-readout" id="daily-chart-readout"><span>Passe o mouse ou selecione uma barra para ver os detalhes do dia.</span><span>Total de dias: ${daily.length}</span></div>`;
 }
+function renderModelChartSvg(byModel){
+ if(!byModel.length){
+  return empty("Sem consumo por modelo","Quando houver interações registradas para os filtros selecionados, o consumo por modelo aparecerá aqui.","layers");
+ }
+ const top=byModel.slice(0,12);
+ const maxVal=Math.max(...top.map(m=>Number(m.cost||0)),0.000001);
+ const width=760,rowH=34,padL=230,padR=145,padT=10,padB=10;
+ const height=padT+padB+top.length*rowH;
+ const plotW=width-padL-padR;
+ const rows=top.map((item,idx)=>{
+  const cost=Number(item.cost||0);
+  const barW=cost>0?Math.max(3,(cost/maxVal)*plotW):0;
+  const y=padT+idx*rowH;
+  const rawName=String(item.openrouter_id||item.model_name||"Modelo");
+  const shortName=rawName.length>30?rawName.slice(0,29)+"…":rawName;
+  const info=`${item.model_name||rawName} (${rawName}) · ${formatUsd(cost)} (${item.share}%) · ${item.interactions} interações`;
+  return `<text class="chart-axis-text" x="${padL-10}" y="${y+20}" text-anchor="end">${esc(shortName)}</text><rect class="chart-bar" tabindex="0" x="${padL}" y="${y+7}" width="${barW.toFixed(1)}" height="18" rx="1" data-chart-info="${esc(info)}"><title>${esc(info)}</title></rect><text class="chart-value-text" x="${(padL+barW+8).toFixed(1)}" y="${y+20}">${esc(formatUsd(cost))} (${Number(item.share||0).toFixed(1)}%)</text>`;
+ }).join("");
+ return `<div class="chart-wrap"><svg class="usage-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Gráfico de consumo de créditos por modelo">${rows}</svg></div>`;
+}
 function renderGroupChartSvg(byGroup){
  if(!byGroup.length){
   return empty("Sem consumo por grupo","Quando houver interações registradas em grupos ou conversas privadas, a distribuição aparecerá aqui.","group");
@@ -345,25 +365,39 @@ function renderGroupChartSvg(byGroup){
 }
 function renderUsageShell(){
  const periods=[{id:"7",name:"Últimos 7 dias"},{id:"14",name:"Últimos 14 dias"},{id:"30",name:"Últimos 30 dias"},{id:"90",name:"Últimos 90 dias"},{id:"365",name:"Último ano (365 dias)"}];
- $("#page-content").innerHTML=`<section class="card"><div class="usage-filters">${field(label("Período","usage-days"),select("usage-days",periods,String(state.usageDays||30)))}${field(label("Filtrar por grupo","usage-group"),select("usage-group",[{id:"",name:"Todos os grupos e conversas"}],state.usageGroup||""))}</div></section><div id="usage-content">${loading}</div>${note("Os valores representam créditos consumidos no OpenRouter (em USD), calculados pelo custo real registrado ou pela tabela de preços do modelo. Datas no fuso de São Paulo.")}`;
+ $("#page-content").innerHTML=`<section class="card"><div class="usage-filters">${field(label("Período","usage-days"),select("usage-days",periods,String(state.usageDays||30)))}${field(label("Grupo","usage-group"),select("usage-group",[{id:"",name:"Todos os grupos"}],state.usageGroup||""))}${field(label("Usuário","usage-user"),select("usage-user",[{id:"",name:"Todos os usuários"}],state.usageUser||""))}${field(label("Agente","usage-agent"),select("usage-agent",[{id:"",name:"Todos os agentes"}],state.usageAgent||""))}</div></section><div id="usage-content">${loading}</div>${note("O total da conta vem diretamente da API do OpenRouter (/credits). Os gráficos por tempo, modelo e grupo detalham o consumo registrado pelo Gork no período e filtros escolhidos (fuso de São Paulo).")}`;
 }
 async function loadUsage(){
  if(state.page!=="usage"||!state.csrf)return;
  const nav=state.navigation,request=(state.usageRequest||0)+1;state.usageRequest=request;
  const params=new URLSearchParams({days:String(state.usageDays||30)});
  if(state.usageGroup)params.set("group_id",state.usageGroup);
+ if(state.usageUser)params.set("user_id",state.usageUser);
+ if(state.usageAgent)params.set("agent_id",state.usageAgent);
  try{
   const result=await api(`/usage?${params}`);
   if(nav!==state.navigation||request!==state.usageRequest)return;
   state.data.usage=result;
-  const groupSelect=$("#usage-group");
-  if(groupSelect){
-   const options=[{id:"",name:"Todos os grupos e conversas"},...result.by_group.filter(item=>item.group_id!=null).map(item=>({id:String(item.group_id),name:item.group_name}))];
-   groupSelect.innerHTML=options.map(item=>`<option value="${esc(item.id)}" ${String(item.id)===String(state.usageGroup||"")?"selected":""}>${esc(item.name)}</option>`).join("");
-  }
-  const s=result.summary;
-  const tableRows=result.by_group.map(item=>`<tr><td>${person(item.group_name,item.is_dm?"Conversa privada":`Grupo #${item.group_id}`,item.is_dm?"user":"group")}</td><td>${item.interactions.toLocaleString("pt-BR")}</td><td>${formatCompactNumber(item.tokens)}</td><td class="mono">${esc(formatUsd(item.cost))}</td><td>${Number(item.share||0).toFixed(1)}%</td></tr>`).join("");
-  $("#usage-content").innerHTML=`<div class="usage-kpis"><div class="kpi-card"><span class="kpi-label">Total consumido</span><strong class="kpi-value">${esc(formatUsd(s.total_cost))}</strong><span class="kpi-sub">${esc(formatDayFull(result.start_date))} – ${esc(formatDayFull(result.end_date))}</span></div><div class="kpi-card"><span class="kpi-label">Média diária</span><strong class="kpi-value">${esc(formatUsd(s.average_daily_cost))}</strong><span class="kpi-sub">nos últimos ${result.days} dias</span></div><div class="kpi-card"><span class="kpi-label">Interações</span><strong class="kpi-value">${s.total_interactions.toLocaleString("pt-BR")}</strong><span class="kpi-sub">${s.active_groups} grupos ativos</span></div><div class="kpi-card"><span class="kpi-label">Tokens processados</span><strong class="kpi-value">${esc(formatCompactNumber(s.total_tokens))}</strong><span class="kpi-sub">entrada + saída</span></div></div><div class="usage-charts"><section class="card"><div class="card-head"><div><h3>Consumo de créditos por dia</h3><p>${state.usageGroup?"Filtrado pelo grupo selecionado.":"Soma diária de todos os grupos e conversas privadas."}</p></div><span class="count-label">${result.days} dias</span></div>${renderDailyChartSvg(result.daily)}</section><section class="card"><div class="card-head"><div><h3>Consumo de créditos por grupo</h3><p>Distribuição do consumo total no período selecionado.</p></div><span class="count-label">${result.by_group.length} origens</span></div>${renderGroupChartSvg(result.by_group)}${tableRows?`<div class="table-scroll"><table><thead><tr><th>Grupo / Origem</th><th>Interações</th><th>Tokens</th><th>Consumo</th><th>Participação</th></tr></thead><tbody>${tableRows}</tbody></table></div>`:""}</section></div>`;
+  const populate=(selector,allLabel,items,selected)=>{
+   const node=$(selector);if(!node)return;
+   const opts=[{id:"",name:allLabel},...(items||[]).map(item=>({id:String(item.id),name:item.name}))];
+   node.innerHTML=opts.map(item=>`<option value="${esc(item.id)}" ${String(item.id)===String(selected||"")?"selected":""}>${esc(item.name)}</option>`).join("");
+  };
+  populate("#usage-group","Todos os grupos",result.filters?.groups||[],state.usageGroup);
+  populate("#usage-user","Todos os usuários",result.filters?.users||[],state.usageUser);
+  populate("#usage-agent","Todos os agentes",(result.filters?.agents||[]).map(item=>({id:item.id,name:agentName(item.name)})),state.usageAgent);
+  const s=result.summary,or=result.openrouter;
+  const openrouterCard=or
+   ? `<div class="kpi-card"><span class="kpi-label">Total usado no OpenRouter</span><strong class="kpi-value">${esc(formatUsd(or.total_usage))}</strong><span class="kpi-sub">Saldo: ${esc(formatUsd(or.remaining))} · Créditos: ${esc(formatUsd(or.total_credits))}</span></div>`
+   : `<div class="kpi-card"><span class="kpi-label">Total usado no OpenRouter</span><strong class="kpi-value">Indisponível</strong><span class="kpi-sub">Não foi possível consultar /credits</span></div>`;
+  const activeFilterLabels=[];
+  if(state.usageGroup)activeFilterLabels.push("grupo");
+  if(state.usageUser)activeFilterLabels.push("usuário");
+  if(state.usageAgent)activeFilterLabels.push("agente");
+  const filterSubtitle=activeFilterLabels.length?`Filtrado por ${activeFilterLabels.join(", ")}.`:"Soma de todos os grupos, usuários e agentes.";
+  const modelRows=(result.by_model||[]).map(item=>`<tr><td><strong>${esc(item.model_name)}</strong><span class="subline mono muted">${esc(item.openrouter_id)}</span></td><td>${item.interactions.toLocaleString("pt-BR")}</td><td>${formatCompactNumber(item.tokens)}</td><td class="mono">${esc(formatUsd(item.cost))}</td><td>${Number(item.share||0).toFixed(1)}%</td></tr>`).join("");
+  const groupRows=(result.by_group||[]).map(item=>`<tr><td>${person(item.group_name,item.is_dm?"Conversa privada":`Grupo #${item.group_id}`,item.is_dm?"user":"group")}</td><td>${item.interactions.toLocaleString("pt-BR")}</td><td>${formatCompactNumber(item.tokens)}</td><td class="mono">${esc(formatUsd(item.cost))}</td><td>${Number(item.share||0).toFixed(1)}%</td></tr>`).join("");
+  $("#usage-content").innerHTML=`<div class="usage-kpis">${openrouterCard}<div class="kpi-card"><span class="kpi-label">Consumo no período</span><strong class="kpi-value">${esc(formatUsd(s.total_cost))}</strong><span class="kpi-sub">${esc(formatDayFull(result.start_date))} – ${esc(formatDayFull(result.end_date))}</span></div><div class="kpi-card"><span class="kpi-label">Média diária</span><strong class="kpi-value">${esc(formatUsd(s.average_daily_cost))}</strong><span class="kpi-sub">nos últimos ${result.days} dias</span></div><div class="kpi-card"><span class="kpi-label">Interações e tokens</span><strong class="kpi-value">${s.total_interactions.toLocaleString("pt-BR")}</strong><span class="kpi-sub">${esc(formatCompactNumber(s.total_tokens))} tokens · ${s.active_models??(result.by_model||[]).length} modelos</span></div></div><div class="usage-charts"><section class="card"><div class="card-head"><div><h3>Consumo de créditos no tempo</h3><p>${esc(filterSubtitle)}</p></div><span class="count-label">${result.days} dias</span></div>${renderDailyChartSvg(result.daily)}</section><section class="card"><div class="card-head"><div><h3>Consumo de créditos por modelo</h3><p>${esc(filterSubtitle)}</p></div><span class="count-label">${(result.by_model||[]).length} modelos</span></div>${renderModelChartSvg(result.by_model||[])}${modelRows?`<div class="table-scroll"><table><thead><tr><th>Modelo</th><th>Interações</th><th>Tokens</th><th>Consumo</th><th>Participação</th></tr></thead><tbody>${modelRows}</tbody></table></div>`:""}</section><section class="card"><div class="card-head"><div><h3>Consumo de créditos por grupo</h3><p>Distribuição por grupo e conversas privadas no período.</p></div><span class="count-label">${(result.by_group||[]).length} origens</span></div>${renderGroupChartSvg(result.by_group||[])}${groupRows?`<div class="table-scroll"><table><thead><tr><th>Grupo / Origem</th><th>Interações</th><th>Tokens</th><th>Consumo</th><th>Participação</th></tr></thead><tbody>${groupRows}</tbody></table></div>`:""}</section></div>`;
  }catch(error){if(nav===state.navigation&&request===state.usageRequest)$("#usage-content").innerHTML=errorState(error);}
 }
 function renderBlacklist(){const entries=state.data.entries;$("#page-content").innerHTML=`<section class="card"><div class="card-head"><div><h3>Usuários com restrições</h3><p>Bloqueios são aplicados em conversas privadas e grupos.</p></div><span class="count-label">${entries.length} registros</span></div>${entries.length?`<div class="table-scroll"><table><thead><tr><th>Usuário</th><th>Recursos bloqueados</th><th></th></tr></thead><tbody>${entries.map(item=>`<tr><td>${person(item.name,item.phone_number||item.src_id)}</td><td>${item.features.length?`<div class="tags">${item.features.map(value=>`<span class="tag">${esc(value)}</span>`).join("")}</div>`:badge("Todos os recursos","red")}</td><td><div class="row-actions">${button("edit-blacklist","Editar",null,false,`data-id="${item.user_id}"`)}${button("delete-blacklist","Desbloquear",null,false,`data-id="${item.user_id}"`)}</div></td></tr>`).join("")}</tbody></table></div>`:empty("Nenhum usuário bloqueado","Os usuários autorizados podem usar os recursos liberados nas permissões.","shield")}</section>`;}
@@ -454,6 +488,8 @@ document.addEventListener("change",async event=>{try{
  if(event.target.id==="agent_id"&&$("#openrouter_id")&&state.modelPicker){state.modelPicker.agentId=Number(event.target.value);if($("#model_search"))$("#model_search").value="";await loadModelOptions(state.modelPicker.agentId,state.modelPicker.current);}
  if(event.target.id==="usage-days"){state.usageDays=Number(event.target.value)||30;await loadUsage();}
  if(event.target.id==="usage-group"){state.usageGroup=event.target.value;await loadUsage();}
+ if(event.target.id==="usage-user"){state.usageUser=event.target.value;await loadUsage();}
+ if(event.target.id==="usage-agent"){state.usageAgent=event.target.value;await loadUsage();}
  if(event.target.id==="ban-view"){state.banView=event.target.value;state.offset=0;await loadBans();}
  if(event.target.id==="sync-history"){$("#history-options").hidden=!event.target.checked;}
  if(event.target.id==="sync-period"){$("#sync-dates").hidden=event.target.value!=="custom";}

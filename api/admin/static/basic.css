@@ -72,8 +72,9 @@ input, select, textarea { border-color: #aaa; font-size: 13px; padding: 8px; min
 .model-alert-actions { display: flex; gap: 8px; flex-shrink: 0; align-items: center; }
 .nav-alert-count { margin-left: auto; background: var(--color-danger); color: #fff; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 2px; line-height: 1.4; }
 @media (max-width:560px) { .model-alert { flex-direction: column; } .model-alert-actions { width: 100%; } }
-.usage-filters { display: grid; grid-template-columns: minmax(160px, 240px) minmax(200px, 320px); gap: 16px; padding: 16px; }
-.usage-filters .field { margin-bottom: 0; }
+.usage-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 16px; }
+.usage-filters .field { margin-bottom: 0; min-width: 0; }
+@media (max-width:960px) { .usage-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .usage-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
 .kpi-card { background: #fff; border: 1px solid var(--color-border); padding: 14px 16px; }
 .kpi-label { font-size: 11px; color: var(--color-muted); display: block; margin-bottom: 6px; }

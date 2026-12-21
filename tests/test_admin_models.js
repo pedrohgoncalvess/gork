@@ -69,6 +69,16 @@ test('renderGroupChartSvg escapes group names and distinguishes DM bars', () => 
   assert.match(html, /chart-bar-dm/);
 });
 
+test('renderModelChartSvg renders escaped model bars and empty state', () => {
+  const context = setup();
+  assert.match(context.renderModelChartSvg([]), /Sem consumo por modelo/);
+  const html = context.renderModelChartSvg([
+    {model_id: 1, model_name: 'GPT <4o>', openrouter_id: 'openai/gpt-4o', cost: 1.2, interactions: 8, tokens: 4000, share: 80},
+  ]);
+  assert.doesNotMatch(html, /<4o>/);
+  assert.match(html, /openai\/gpt-4o/);
+});
+
 test('unavailable models are labeled in modelOptions and summarized for platform alerts', () => {
   const context = setup();
   const options = context.modelOptions(

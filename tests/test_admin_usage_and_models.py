@@ -102,11 +102,15 @@ class AdminUsageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_usage_endpoint_returns_daily_series_and_group_breakdown(self):
         await self.login()
-        today = date(2026, 12, 21)
         daily_result = Mock()
         daily_result.all.return_value = [
             SimpleNamespace(day=date(2026, 12, 19), cost=Decimal("0.25"), interactions=3, tokens=1200),
             SimpleNamespace(day=date(2026, 12, 21), cost=Decimal("0.75"), interactions=7, tokens=3800),
+        ]
+        model_result = Mock()
+        model_result.all.return_value = [
+            SimpleNamespace(model_id=1, model_name="GPT-4o", openrouter_id="openai/gpt-4o", cost=Decimal("0.70"), interactions=6, tokens=3500),
+            SimpleNamespace(model_id=2, model_name="Claude 3.5", openrouter_id="anthropic/claude-3.5-sonnet", cost=Decimal("0.30"), interactions=4, tokens=1500),
         ]
         group_result = Mock()
         group_result.all.return_value = [
@@ -115,8 +119,26 @@ class AdminUsageTests(unittest.IsolatedAsyncioTestCase):
         ]
         names_result = Mock()
         names_result.all.return_value = [(10, "Equipe de Produto", "120363000001")]
+        user_ids_result = Mock()
+        user_ids_result.all.return_value = [(20,)]
+        users_result = Mock()
+        users_result.all.return_value = [(20, "Ana Costa", "5511999999999", "20@lid")]
+        agents_result = Mock()
+        agents_result.all.return_value = [(1, "conversation-dm"), (2, "conversation-group")]
 
-        db = SimpleNamespace(execute=AsyncMock(side_effect=[daily_result, group_result, names_result]))
+        db = SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    daily_result,
+                    model_result,
+                    group_result,
+                    names_result,
+                    user_ids_result,
+                    users_result,
+                    agents_result,
+                ]
+            )
+        )
 
         async def override_db():
             yield db
@@ -128,7 +150,13 @@ class AdminUsageTests(unittest.IsolatedAsyncioTestCase):
             def now(cls, tz=None):
                 return cls(2026, 12, 21, 12, 0, 0, tzinfo=tz)
 
-        with patch("api.admin.usage.datetime", FixedDatetime):
+        with (
+            patch("api.admin.usage.datetime", FixedDatetime),
+            patch(
+                "api.admin.usage.get_credits",
+                new=AsyncMock(return_value={"total_credits": 25.0, "total_usage": 12.34}),
+            ),
+        ):
             response = await self.client.get("/admin/api/usage?days=3")
 
         self.assertEqual(response.status_code, 200)
@@ -136,6 +164,7 @@ class AdminUsageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["days"], 3)
         self.assertEqual(payload["start_date"], "2026-12-19")
         self.assertEqual(payload["end_date"], "2026-12-21")
+        self.assertEqual(payload["openrouter"], {"total_credits": 25.0, "total_usage": 12.34, "remaining": 12.66})
         self.assertEqual(len(payload["daily"]), 3)
         self.assertEqual(payload["daily"][0], {"date": "2026-12-19", "cost": 0.25, "interactions": 3, "tokens": 1200})
         self.assertEqual(payload["daily"][1], {"date": "2026-12-20", "cost": 0.0, "interactions": 0, "tokens": 0})
@@ -144,11 +173,17 @@ class AdminUsageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["summary"]["total_interactions"], 10)
         self.assertEqual(payload["summary"]["total_tokens"], 5000)
         self.assertEqual(payload["summary"]["active_groups"], 1)
+        self.assertEqual(payload["summary"]["active_models"], 2)
+        self.assertEqual(payload["by_model"][0]["openrouter_id"], "openai/gpt-4o")
+        self.assertEqual(payload["by_model"][0]["share"], 70.0)
         self.assertEqual(payload["by_group"][0]["group_name"], "Equipe de Produto")
         self.assertEqual(payload["by_group"][0]["share"], 75.0)
         self.assertTrue(payload["by_group"][1]["is_dm"])
         self.assertEqual(payload["by_group"][1]["group_name"], "Conversas privadas (DM)")
         self.assertEqual(payload["by_group"][1]["share"], 25.0)
+        self.assertEqual(payload["filters"]["groups"], [{"id": 10, "name": "Equipe de Produto"}])
+        self.assertEqual(payload["filters"]["users"], [{"id": 20, "name": "Ana Costa"}])
+        self.assertEqual(len(payload["filters"]["agents"]), 2)
 
     async def test_agents_and_overrides_flag_models_missing_from_openrouter(self):
         await self.login()
