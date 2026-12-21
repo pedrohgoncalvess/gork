@@ -16,6 +16,7 @@ import httpx
 from PIL import Image
 
 from external.waha import send_image, send_message, send_video
+from log import logger
 
 
 # ── Twitter ──────────────────────────────────────────────────────────────────
@@ -23,6 +24,8 @@ from external.waha import send_image, send_message, send_video
 TWITTER_DOMAINS = ("twitter.com", "x.com")
 
 TwitterMediaType = Literal["video", "image"]
+
+TWITTER_LOAD_ERROR = "Não foi possível carregar o tweet. Confira o link e tente novamente."
 
 
 @dataclass
@@ -55,10 +58,14 @@ async def download_twitter_card(url: str) -> TwitterCardDownloadResult:
     """Fetch a static tweet card without requiring or downloading a video."""
     try:
         validated_url = _validate_twitter_url(url)
-        tweet_id = re.match(r"^/[\w-]+/status/(\d+)", urlparse(validated_url).path)[1]
+    except (InvalidURLError, ValueError):
+        return TwitterCardDownloadResult(error=TWITTER_LOAD_ERROR)
+    tweet_id = _tweet_id(validated_url)
+    try:
         status = await _fetch_twitter_status(tweet_id)
-    except Exception:
-        return TwitterCardDownloadResult(error="Não foi possível carregar o tweet. Confira o link e tente novamente.")
+    except Exception as error:
+        await _log_status_fetch_failure(tweet_id, error)
+        return TwitterCardDownloadResult(error=TWITTER_LOAD_ERROR)
     if not status:
         return TwitterCardDownloadResult(error="Tweet indisponível ou privado.")
 
@@ -131,17 +138,26 @@ def _validate_twitter_url(url: str) -> str:
     return normalized_url
 
 
+def _tweet_id(validated_url: str) -> str:
+    return re.match(r"^/[\w-]+/status/(\d+)", urlparse(validated_url).path)[1]
+
+
+async def _log_status_fetch_failure(tweet_id: str, error: Exception) -> None:
+    await logger.warning("Twitter", "StatusFetchFailed", f"tweet_id={tweet_id} {type(error).__name__}: {error}"[:500])
+
+
 async def download_twitter_media(twitter_url: str) -> TwitterMediaDownloadResult:
     try:
         validated_url = _validate_twitter_url(twitter_url)
     except InvalidURLError as e:
         return TwitterMediaDownloadResult(None, None, str(e))
 
-    tweet_id = re.match(r"^/[\w-]+/status/(\d+)", urlparse(validated_url).path)[1]
+    tweet_id = _tweet_id(validated_url)
     try:
         status = await _fetch_twitter_status(tweet_id)
-    except Exception:
-        status = None
+    except Exception as error:
+        await _log_status_fetch_failure(tweet_id, error)
+        return TwitterMediaDownloadResult(None, None, TWITTER_LOAD_ERROR)
 
     tweet_text = _extract_twitter_text(status)
     video_error = None
@@ -152,6 +168,7 @@ async def download_twitter_media(twitter_url: str) -> TwitterMediaDownloadResult
         video_bytes, _, video_error = await _download_twitter_video(video_url)
         if video_bytes:
             return TwitterMediaDownloadResult(video_bytes, "video", None, tweet_text)
+        await logger.warning("Twitter", "VideoDownloadFailed", f"tweet_id={tweet_id} {video_error}"[-500:])
 
     photo_url = _find_twitter_photo_url(status)
     if photo_url:
@@ -219,14 +236,14 @@ async def _download_twitter_video(url: str) -> tuple[bytes | None, str | None, s
 
 async def _fetch_twitter_status(tweet_id: str) -> dict | None:
     def fetch() -> dict | None:
-        # Reuse yt-dlp's signed syndication request. Its public extraction result
-        # intentionally omits photos, while the normalized status retains them.
+        # Reuse yt-dlp's tweet lookup (GraphQL, falling back to syndication on
+        # HTTP 429). Its public extraction result omits photos, while the
+        # normalized status retains them.
         from yt_dlp import YoutubeDL
         from yt_dlp.extractor.twitter import TwitterIE
 
         with YoutubeDL({"quiet": True, "no_warnings": True}) as downloader:
             extractor = TwitterIE(downloader)
-            extractor._selected_api = "syndication"
             return extractor._extract_status(tweet_id)
 
     return await asyncio.to_thread(fetch)

@@ -6,6 +6,7 @@ from api.routes.webhook.waha.handles.social import (
     TwitterMediaDownloadResult,
     _extract_twitter_text,
     _find_twitter_photo_url,
+    download_twitter_card,
     download_twitter_media,
     handle_twitter_command,
 )
@@ -35,6 +36,20 @@ VIDEO_STATUS = {
     }],
     "quoted_tweet": PHOTO_STATUS,
 }
+
+
+GRAPHQL_STATUS = {
+    "full_text": "Post",
+    "extended_entities": {"media": VIDEO_STATUS["mediaDetails"]},
+    "quoted_status": {"extended_entities": {"media": [{
+        "type": "video",
+        "video_info": {"variants": [
+            {"content_type": "video/mp4", "bitrate": 900, "url": "https://video.twimg.com/quoted.mp4"},
+        ]},
+    }]}},
+}
+
+LOAD_ERROR = "Não foi possível carregar o tweet. Confira o link e tente novamente."
 
 
 class TwitterMetadataTests(unittest.TestCase):
@@ -163,6 +178,47 @@ class TwitterDownloadTests(unittest.IsolatedAsyncioTestCase):
             video.assert_not_awaited()
             photo.assert_not_awaited()
 
+    async def test_graphql_status_downloads_own_video_not_quoted_one(self):
+        with (
+            patch("api.routes.webhook.waha.handles.social._fetch_twitter_status",
+                  new=AsyncMock(return_value=GRAPHQL_STATUS)),
+            patch("api.routes.webhook.waha.handles.social._download_twitter_video",
+                  new=AsyncMock(return_value=(b"own-video", None, None))) as video,
+        ):
+            result = await download_twitter_media("https://x.com/usuario/status/12345")
+        video.assert_awaited_once_with("https://video.twimg.com/own.mp4")
+        self.assertEqual(result.media_bytes, b"own-video")
+        self.assertEqual(result.media_type, "video")
+        self.assertEqual(result.text, "Post")
+
+    async def test_failed_video_download_is_logged_and_returned(self):
+        video_error = "ERROR: [generic] Unable to download"
+        with (
+            patch("api.routes.webhook.waha.handles.social._fetch_twitter_status",
+                  new=AsyncMock(return_value=GRAPHQL_STATUS)),
+            patch("api.routes.webhook.waha.handles.social._download_twitter_video",
+                  new=AsyncMock(return_value=(None, None, video_error))),
+            patch("api.routes.webhook.waha.handles.social.logger", new=AsyncMock()) as logger,
+        ):
+            result = await download_twitter_media("https://x.com/usuario/status/12345")
+        self.assertFalse(result.is_success)
+        self.assertEqual(result.error, video_error)
+        logger.warning.assert_awaited_once()
+        module, event, detail = logger.warning.await_args.args
+        self.assertEqual((module, event), ("Twitter", "VideoDownloadFailed"))
+        self.assertIn(video_error, detail)
+
+    async def test_card_reports_and_logs_failed_lookup(self):
+        with (
+            patch("api.routes.webhook.waha.handles.social._fetch_twitter_status",
+                  new=AsyncMock(side_effect=RuntimeError("HTTP Error 403: Forbidden"))),
+            patch("api.routes.webhook.waha.handles.social.logger", new=AsyncMock()) as logger,
+        ):
+            result = await download_twitter_card("https://x.com/usuario/status/12345")
+        self.assertEqual(result.error, LOAD_ERROR)
+        logger.warning.assert_awaited_once()
+        self.assertEqual(logger.warning.await_args.args[:2], ("Twitter", "StatusFetchFailed"))
+
 
 class TwitterCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_twitter_command_sends_video(self):
@@ -204,6 +260,29 @@ class TwitterCommandTests(unittest.IsolatedAsyncioTestCase):
             )
 
         send_image.assert_awaited_once()
+
+    async def test_rejected_tweet_sends_load_error(self):
+        with (
+            patch("api.routes.webhook.waha.handles.social._fetch_twitter_status",
+                  new=AsyncMock(side_effect=RuntimeError("HTTP Error 403: Forbidden"))),
+            patch("api.routes.webhook.waha.handles.social._download_twitter_video", new=AsyncMock()) as video,
+            patch("api.routes.webhook.waha.handles.social._download_twitter_photo", new=AsyncMock()) as photo,
+            patch("api.routes.webhook.waha.handles.social.send_message", new=AsyncMock()) as send_message,
+            patch("api.routes.webhook.waha.handles.social.send_video", new=AsyncMock()) as send_video,
+            patch("api.routes.webhook.waha.handles.social.send_image", new=AsyncMock()) as send_image,
+            patch("api.routes.webhook.waha.handles.social.logger", new=AsyncMock()) as logger,
+        ):
+            await handle_twitter_command(
+                "group-id", "!twitter https://x.com/usuario/status/12345", "message-id",
+            )
+        send_message.assert_awaited_once_with("group-id", f"❌ {LOAD_ERROR}", "message-id")
+        for untouched in (send_video, send_image, video, photo):
+            untouched.assert_not_awaited()
+        logger.warning.assert_awaited_once()
+        module, event, detail = logger.warning.await_args.args
+        self.assertEqual((module, event), ("Twitter", "StatusFetchFailed"))
+        self.assertIn("tweet_id=12345", detail)
+        self.assertIn("RuntimeError", detail)
 
 
 if __name__ == "__main__":
