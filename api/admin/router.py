@@ -1,10 +1,11 @@
 from datetime import datetime, timezone
+import hashlib
 import secrets
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import func, select
 
 from api.admin import connection, store
@@ -29,10 +30,23 @@ router = APIRouter(prefix="/admin", tags=["Administration"])
 api = APIRouter(prefix="/api", dependencies=[Depends(require_admin)])
 
 
+def _asset_version() -> str:
+    digest = hashlib.sha256()
+    for name in ("tokens.css", "app.css", "basic.css", "app.js"):
+        asset = STATIC_DIR / name
+        if asset.is_file():
+            digest.update(asset.read_bytes())
+    return digest.hexdigest()[:12]
+
+
 @router.get("", include_in_schema=False)
 @router.get("/", include_in_schema=False)
 async def panel():
-    return FileResponse(STATIC_DIR / "index.html", headers={
+    version = _asset_version()
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for name in ("tokens.css", "app.css", "basic.css", "app.js"):
+        html = html.replace(f'/admin/assets/{name}"', f'/admin/assets/{name}?v={version}"')
+    return HTMLResponse(html, headers={
         "Cache-Control": "no-store", "X-Frame-Options": "DENY",
         "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     })

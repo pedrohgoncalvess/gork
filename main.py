@@ -17,11 +17,18 @@ from scheduler import scheduler
 from services import set_model_price_refresh, set_remembers
 
 
+class NoCacheStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 app = FastAPI()
 app.include_router(webhook_waha_router)
 app.include_router(admin_router)
 app.include_router(mcp_admin_router)
-app.mount("/admin/assets", StaticFiles(directory=STATIC_DIR), name="admin-assets")
+app.mount("/admin/assets", NoCacheStaticFiles(directory=STATIC_DIR), name="admin-assets")
 
 @app.on_event("startup")
 async def startup_event():

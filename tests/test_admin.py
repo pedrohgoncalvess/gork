@@ -45,6 +45,7 @@ class AdminAuthTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/admin")
         self.assertEqual(response.status_code, 200)
         self.assertIn("sidebar", response.text)
+        self.assertRegex(response.text, r'/admin/assets/app\.js\?v=[0-9a-f]{12}')
         self.assertIn("frame-ancestors 'none'", response.headers["content-security-policy"])
         for path in ("app.js", "app.css", "tokens.css", "mark.svg"):
             self.assertEqual((await self.client.get("/admin/assets/" + path)).status_code, 200)
