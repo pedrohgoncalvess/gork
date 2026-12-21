@@ -1,5 +1,5 @@
 import re
-from typing import List
+from typing import Iterable, List
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +11,17 @@ from database.operations.content import MessageRepository
 
 def _has_me_mention(content: str | None) -> bool:
     return bool(content and re.search(r"(?<!\w)@me\b", content, re.IGNORECASE))
+
+
+def mentions_gork(mentions: Iterable[str], gork_ids: Iterable[str | None]) -> bool:
+    """True when a bare mention id (no @ or JID suffix) is one of Gork's WhatsApp ids (phone or LID)."""
+    return not {gork_id for gork_id in gork_ids if gork_id}.isdisjoint(mentions)
+
+
+def replies_to_gork(quoted_message, gork_user_id: int | None, quoted_is_image: bool) -> bool:
+    # Quoting Gork's image is an image request, not a conversation turn.
+    return bool(quoted_message and gork_user_id
+                and quoted_message.user_id == gork_user_id and not quoted_is_image)
 
 
 def verifiy_media(body: dict) -> dict[str, str]:
