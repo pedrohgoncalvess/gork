@@ -17,6 +17,8 @@ from services import (
     BLACK_LIST_MESSAGE,
     is_feature_blocked,
     log_blocked_request,
+    mentions_gork,
+    replies_to_gork,
     save_image_if_new,
     save_media_if_new,
     save_profile_pic,
@@ -74,7 +76,8 @@ async def process_group_message(
     group_repo = GroupRepository(db)
     message_repo = MessageRepository(db)
     whitelist_repo = WhiteListRepository(db)
-    user_gork = await user_repo.find_by_phone((await get_instance_number()))
+    instance_number = await get_instance_number()
+    user_gork = await user_repo.find_by_phone(instance_number)
 
     user = await user_repo.find_or_create(name=contact_name, lid=contact_id, phone_number=phone_number)
     _ = await save_profile_pic(user.id)
@@ -166,18 +169,9 @@ async def process_group_message(
     if not is_whitelisted:
         return
 
-    mentions: list[str] = context_message.get("mentions", [])
-
-    is_mention = False
-    for mention in mentions:
-        if not is_mention:
-            tt_mention = (mention
-                          .replace("@lid", "")
-                          .replace("s.whatsapp.net", "")
-                          .replace("@", "")
-                          ).strip()
-            if tt_mention == (await get_instance_number()) or (user_gork and tt_mention == user_gork.src_id):
-                is_mention = True
+    is_mention = mentions_gork(
+        context_message.get("mentions", []), (instance_number, user_gork.src_id if user_gork else None)
+    )
 
     is_quoted_image = bool(context_message.get("image_quote"))
     if not is_quoted_image and quoted_message and quoted_message.media_id:
@@ -186,12 +180,7 @@ async def process_group_message(
         if quoted_media and quoted_media.type == "image":
             is_quoted_image = True
 
-    is_reply_to_gork = bool(
-        quoted_message
-        and user_gork
-        and quoted_message.user_id == user_gork.id
-        and not is_quoted_image
-    )
+    is_reply_to_gork = replies_to_gork(quoted_message, user_gork.id if user_gork else None, is_quoted_image)
 
     requested_feature = get_explicit_command_feature(conversation)
 

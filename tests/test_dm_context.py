@@ -53,7 +53,7 @@ class DirectMessageContextTests(unittest.IsolatedAsyncioTestCase):
         lookup = {message.id: message for message in (marcus, murillo, gork, pedro)}
         chain = await _load_group_reply_chain(pedro, lookup, SimpleNamespace(find_by_id=AsyncMock()))
         messages = _build_group_request_messages(
-            "prompt", pedro, [marcus, murillo, gork], chain, lookup, {}, {}, 9,
+            "prompt", pedro, [marcus, murillo, gork], chain, lookup, {}, {}, 9, addressed_to_gork=True,
         )
         current = json.loads(messages[-1]["content"])
         self.assertEqual(current["context_type"], "CURRENT_MESSAGE")
@@ -70,7 +70,9 @@ class DirectMessageContextTests(unittest.IsolatedAsyncioTestCase):
         marcus = self._group_message(177035, "Marcus", 2, "Vlw gork. Tudo de bom pra ti", 177020)
         lookup = {message.id: message for message in (jose, gork, marcus)}
         chain = await _load_group_reply_chain(marcus, lookup, SimpleNamespace(find_by_id=AsyncMock()))
-        messages = _build_group_request_messages("prompt", marcus, [gork, jose], chain, lookup, {}, {}, 9)
+        messages = _build_group_request_messages(
+            "prompt", marcus, [gork, jose], chain, lookup, {}, {}, 9, addressed_to_gork=True,
+        )
         current = json.loads(messages[-1]["content"])
         self.assertEqual(current["current_sender_name"], "Marcus")
         self.assertNotIn("José Thomaz", json.dumps(current))
