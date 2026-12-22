@@ -1,4 +1,4 @@
-ARG WAHA_IMAGE=devlikeapro/waha:gows-2026.9.1@sha256:d2056b8dec41b218b54f431b8b4eb7d148346d530bb3658295ecb882944e9a18
+ARG WAHA_IMAGE=devlikeapro/waha:gows-2026.11.1@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76
 FROM golang:1.26.11-bookworm AS gows-build
 WORKDIR /gows
 RUN apt-get update \
@@ -9,7 +9,7 @@ RUN go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12 \
 
 # Match the GOWS binary bundled in the pinned WAHA base image.
 RUN git init -q \
-    && git fetch -q --depth=1 https://github.com/devlikeapro/gows-plus.git 120d076d588335a8d329bb019d2c3804a08bfe5e \
+    && git fetch -q --depth=1 https://github.com/devlikeapro/gows-plus.git b4ef66df58ab5454151b662d81c3f31174e22491 \
     && git checkout -q --detach FETCH_HEAD
 RUN --mount=type=cache,target=/go/pkg/mod \
     make build-proto && cd src && go mod download

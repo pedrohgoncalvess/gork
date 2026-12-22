@@ -6,7 +6,7 @@ sessão `WORKING` confirma a conexão do provedor, mas não valida modelos de IA
 whitelist ou permissões de comandos.
 
 O Gork usa a imagem base:
-`devlikeapro/waha:gows-2026.9.1@sha256:d2056b8dec41b218b54f431b8b4eb7d148346d530bb3658295ecb882944e9a18`.
+`devlikeapro/waha:gows-2026.11.1@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76`.
 O Dockerfile em `docker/waha` prepara as permissões dos volumes de sessão e mídia.
 
 ## Configuração

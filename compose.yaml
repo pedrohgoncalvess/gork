@@ -1,10 +1,10 @@
 services:
   waha:
-    image: gork-waha:gows-2026.9.1
+    image: gork-waha:gows-2026.11.1
     build:
       context: ./docker/waha
       args:
-        WAHA_IMAGE: ${WAHA_IMAGE:-devlikeapro/waha:gows-2026.9.1@sha256:d2056b8dec41b218b54f431b8b4eb7d148346d530bb3658295ecb882944e9a18}
+        WAHA_IMAGE: ${WAHA_IMAGE:-devlikeapro/waha:gows-2026.11.1@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76}
     user: "1000:1000"
     ports:
       - "127.0.0.1:${WAHA_PORT:-3002}:3000"
