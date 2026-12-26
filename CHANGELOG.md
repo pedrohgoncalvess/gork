@@ -2,6 +2,26 @@
 
 Este documento reúne as notas de cada versão do Gork. O formato está no [guia de versões](docs/releases.md).
 
+## [0.5.0] - 2026-12-26
+
+### Adicionado
+
+- Encadeamento de artefatos entre ações no mesmo turno (`save_as`, `from_artifact` e `deliver`), permitindo usar uma imagem gerada diretamente em `sticker`, `video` ou `describe` sem precisar enviar o passo intermediário.
+- `generate_sticker` passa a suportar efeitos animados (`effect`, `speed`, `size` e `duration`), enviando a figurinha gerada pelo pipeline animado.
+- Figurinhas de citação de texto com foto de perfil recebem o selo GTS (Gork Trust Seal) e metadados EXIF configuráveis (`:metadata`, `:pack` e `:author`), com descrição automática opcional.
+- Painel administrativo passa a listar modelos ativos da OpenRouter com alertas, totais de créditos, gráficos de consumo por modelo/grupo e filtros de uso.
+- Mensagens em grupo sinalizam explicitamente ao agente quando são direcionadas ao Gork.
+
+### Alterado
+
+- Mensagens com mídia e legenda agora exibem o marcador `[Media: ...]` junto da legenda no contexto conversacional, e citações de mensagens enviadas enquanto o Gork estava offline preservam a mídia e a legenda recebidas no webhook.
+- WAHA/GOWS atualizado para a versão `2026.11.1` e busca de tweets ajustada para GraphQL com registro de falhas de download.
+
+### Corrigido
+
+- Responder citando um comando `!image` anterior (como `@gork faça o que ele pediu`) agora executa o pedido de imagem citado, preserva suas menções (`@me` resolvido para o autor original), recupera a foto citada ou da mensagem pai (2 saltos) e faz fallback para o S3 quando a referência do WAHA não está mais disponível.
+- Assets estáticos do painel administrativo recebem cache-busting para evitar JavaScript desatualizado.
+
 ## [0.4.1] - 2026-12-14
 
 ### Adicionado
