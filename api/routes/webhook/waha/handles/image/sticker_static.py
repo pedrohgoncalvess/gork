@@ -10,7 +10,10 @@ from PIL import Image, ImageFilter, UnidentifiedImageError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.routes.webhook.waha.handles.core import clean_text
-from api.routes.webhook.waha.handles.image.sticker_caption import add_caption_to_image
+from api.routes.webhook.waha.handles.image.sticker_caption import (
+    add_caption_to_image,
+    add_trust_seal_to_image,
+)
 from api.routes.webhook.waha.handles.image.sticker_crop import fill_alignment
 from api.routes.webhook.waha.handles.image.sticker_filters import remove_color
 from database.models.content import Message
@@ -136,6 +139,8 @@ async def static_sticker(
 
     image_base64 = None
     using_profile_picture = False
+    quoted_caption_used = False
+    profile_fallback_used = False
     current_image_id = context.get("image_message") if context else None
     quoted_image_id = context.get("image_quote") if context else None
     current_has_media = bool(db_message.media_id or current_image_id)
@@ -156,6 +161,7 @@ async def static_sticker(
         user = await user_repo.find_by_id(quoted_message.user_id) if not gork_req else await user_repo.find_by_id(db_message.user_id)
         if inherit_caption and not current_has_media and not quoted_has_media:
             caption_text = clean_text(quoted_message.content) if quoted_message.content else None
+            quoted_caption_used = bool(caption_text)
         if caption_text:
             pattern = r'@(\d+)'
             mentions = re.findall(pattern, caption_text)
@@ -184,6 +190,7 @@ async def static_sticker(
             if not using_profile_picture:
                 raise
             # A stale/corrupted profile object must behave like a missing photo.
+            profile_fallback_used = True
             img = await _random_image()
 
     if resize:
@@ -249,6 +256,14 @@ async def static_sticker(
             font_size_param,
             top_font_size_param="s" if dead else None,
         )
+
+    if (
+        using_profile_picture
+        and quoted_caption_used
+        and not random_image
+        and not profile_fallback_used
+    ):
+        img = add_trust_seal_to_image(img)
 
     buffer = BytesIO()
     img.save(buffer, format='WEBP', quality=95)
