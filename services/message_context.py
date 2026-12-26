@@ -76,6 +76,16 @@ def verifiy_media(body: dict) -> dict[str, str]:
             .get("videoMessage")
         )
 
+    document_quote = context_info.get("quotedMessage", {}).get("documentMessage")
+    if not document_quote:
+        document_quote = (
+            context_info
+            .get("quotedMessage", {})
+            .get("ephemeralMessage", {})
+            .get("message", {})
+            .get("documentMessage")
+        )
+
     caption = context_info.get('imageMessage', {}).get('caption', '')
     if not caption:
         context_info.get('videoMessage', {}).get('caption', '')
@@ -97,16 +107,21 @@ def verifiy_media(body: dict) -> dict[str, str]:
         if not conversation:
             conversation = (event_data["message"].get("documentMessage") or {}).get("caption", "")
 
-    text_quote = context_info.get("quotedMessage", {}).get("conversation")
+    quoted_message_payload = context_info.get("quotedMessage", {}) or {}
+    ephemeral_quoted_payload = (
+        quoted_message_payload.get("ephemeralMessage", {}).get("message", {}) or {}
+    )
+    text_quote = quoted_message_payload.get("conversation")
     if not text_quote:
-        text_quote = (
-            context_info
-            .get("quotedMessage", {})
-            .get("ephemeralMessage", {})
-            .get("message", {})
-            .get("extendedTextMessage", {})
-            .get("text")
-        )
+        text_quote = (quoted_message_payload.get("extendedTextMessage") or {}).get("text")
+    if not text_quote:
+        text_quote = (ephemeral_quoted_payload.get("extendedTextMessage") or {}).get("text")
+    if not text_quote and isinstance(image_quote, dict):
+        text_quote = image_quote.get("caption")
+    if not text_quote and isinstance(video_quote, dict):
+        text_quote = video_quote.get("caption")
+    if not text_quote and isinstance(document_quote, dict):
+        text_quote = document_quote.get("caption")
 
     audio_quote = context_info.get("quotedMessage", {}).get("audioMessage")
     if not audio_quote:
@@ -117,6 +132,22 @@ def verifiy_media(body: dict) -> dict[str, str]:
             .get("message", {})
             .get("audioMessage")
         )
+
+    quoted_mentions_raw: list[str] = []
+    for candidate in (
+        quoted_message_payload.get("extendedTextMessage"),
+        ephemeral_quoted_payload.get("extendedTextMessage"),
+        image_quote,
+        video_quote,
+        document_quote,
+    ):
+        if isinstance(candidate, dict):
+            candidate_ctx = candidate.get("contextInfo") or {}
+            candidate_mentions = candidate_ctx.get("mentionedJid") or candidate_ctx.get("mentionedJID") or []
+            if candidate_mentions:
+                quoted_mentions_raw.extend(candidate_mentions)
+
+    quoted_participant = context_info.get("participant")
 
     mentions: list[str] = list(context_info.get("mentionedJid", []) or [])
     if not mentions:
@@ -136,10 +167,15 @@ def verifiy_media(body: dict) -> dict[str, str]:
     tt_mentions = list(dict.fromkeys(
         clean_id(mention) for mention in mentions if isinstance(mention, str)
     ))
+    quoted_mentions = list(dict.fromkeys(
+        clean_id(mention) for mention in quoted_mentions_raw if isinstance(mention, str)
+    ))
 
     medias = {}
     if quoted_id:
         medias.update({"quoted_message": quoted_id})
+    if quoted_participant and isinstance(quoted_participant, str):
+        medias.update({"quoted_sender": clean_id(quoted_participant)})
     if quoted_sticker:
         medias.update({"sticker_quote": quoted_id})
     if conversation:
@@ -168,6 +204,8 @@ def verifiy_media(body: dict) -> dict[str, str]:
         medias.update({"text_quote": (text_quote, quoted_id)})
     if tt_mentions:
         medias.update({"mentions": tt_mentions})
+    if quoted_mentions:
+        medias.update({"quoted_mentions": quoted_mentions})
 
     return medias
 

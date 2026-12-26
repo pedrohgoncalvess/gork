@@ -101,6 +101,31 @@ class WahaNormalizationTests(unittest.TestCase):
         context = verifiy_media(normalize_webhook(body))
         self.assertEqual(context["text_message"], "!describe")
         self.assertEqual(context["image_quote"], "PHOTO")
+        self.assertEqual(context["text_quote"], ("foto", "PHOTO"))
+
+    def test_quoted_image_caption_and_sender_are_extracted_for_offline_quotes(self):
+        body = event(
+            body="@gork faça o que ele pediu",
+            _data={"Message": {"extendedTextMessage": {
+                "text": "@gork faça o que ele pediu",
+                "contextInfo": {
+                    "stanzaID": "IMG_CMD",
+                    "participant": "5511777777777@s.whatsapp.net",
+                    "quotedMessage": {
+                        "imageMessage": {
+                            "mimetype": "image/jpeg",
+                            "caption": "!image deixe esse homem careca",
+                            "contextInfo": {"mentionedJID": ["5511666666666@s.whatsapp.net"]},
+                        }
+                    },
+                },
+            }}},
+        )
+        context = verifiy_media(normalize_webhook(body))
+        self.assertEqual(context["image_quote"], "IMG_CMD")
+        self.assertEqual(context["text_quote"], ("!image deixe esse homem careca", "IMG_CMD"))
+        self.assertEqual(context["quoted_sender"], "5511777777777")
+        self.assertEqual(context["quoted_mentions"], ["5511666666666"])
 
     def test_ignores_broadcasts_newsletters_and_nonmessage_events(self):
         for address in ("status@broadcast", "123@newsletter", "bad"):
