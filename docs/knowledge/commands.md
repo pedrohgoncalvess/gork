@@ -80,6 +80,18 @@ anexada/citada. Citar texto pode produzir um cartão com foto do autor e sua
 mensagem. O agente também pode selecionar uma mensagem pelo ID disponível ou
 usar a ação generate_sticker para uma cena nova com legenda.
 
+### Selo GTS (Gork Trust Seal)
+
+Quando uma figurinha é criada pelo `!sticker` respondendo a uma mensagem de
+texto usando a foto de perfil salva do autor e o texto original enviado por
+ele, o Gork desenha automaticamente o selo **GTS (Gork Trust Seal)** no **canto
+inferior direito**. Visualmente, é uma pílula pequena com fundo escuro
+semitransparente, borda clara sutil e a sigla `GTS` em branco. O selo serve
+para comprovar que a pessoa realmente falou aquela frase e evitar montagens com
+foto de perfil e legenda falsa; por isso, não aparece em fotos enviadas
+manualmente com legenda personalizada, com `:random` ou quando há fallback para
+imagem aleatória.
+
 | Parâmetro | Comportamento |
 | --- | --- |
 | `:no-background t` | Remove fundo localmente. |
@@ -102,6 +114,9 @@ usar a ação generate_sticker para uma cena nova com legenda.
 | `:blur 50` | Desfoque de 0 a 100. |
 | `:resize t` | Redimensiona preservando proporção. |
 | `:dead t` | Lápide com foto e texto da mensagem citada. |
+| `:metadata=false` | Desativa metadados EXIF da figurinha e a geração automática de descrição (ativo por padrão; passar `:metadata` sem valor também desativa). |
+| `:pack="Meu Pack"` | Define o nome do pacote (`sticker-pack-name`, padrão `Gork`) sem gerar descrição automática. |
+| `:author="Descrição"` | Define o autor/descrição (`sticker-pack-publisher`) sem gerar descrição automática. |
 
 Responda a um áudio com `!tag` ou envie um áudio com `!tag` na legenda,
 quando o cliente permitir. O Gork responde “Áudio marcado”.

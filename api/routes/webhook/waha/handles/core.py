@@ -29,7 +29,7 @@ COMMANDS = [
     ("!tag", "Marque um áudio para usar na sua próxima figurinha com :audio. Responda ao áudio com !tag.", "audio", []),
     (
         "!sticker",
-        "Cria uma figurinha a partir de mídia, texto citado ou link do YouTube (incluindo Shorts). _[Use | para separar as legendas de cima e de baixo]_",
+        "Cria uma figurinha a partir de mídia, texto citado ou link do YouTube (incluindo Shorts). Figurinhas feitas respondendo a uma mensagem de texto recebem o selo *GTS* (Gork Trust Seal) no canto inferior direito — uma pílula pequena semitransparente que comprova que a frase foi realmente enviada por aquela pessoa com a foto de perfil dela. _[Use | para separar as legendas de cima e de baixo]_",
         "image",
         [
             (":no-background", "Remove fundo da imagem ou video.", [("t", "Verdadeiro"),]),

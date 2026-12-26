@@ -44,6 +44,8 @@ class HelpCommandTests(unittest.IsolatedAsyncioTestCase):
         send.assert_awaited_once()
         help_message = send.await_args.args[1]
         self.assertIn("*!sticker*", help_message)
+        self.assertIn("GTS", help_message)
+        self.assertIn("Gork Trust Seal", help_message)
         self.assertIn("*:no-background*", help_message)
         self.assertNotIn("*!image*", help_message)
         self.assertNotIn("*!audio*", help_message)
