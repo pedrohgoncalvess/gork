@@ -1229,6 +1229,7 @@ async def animated_sticker_from_bytes(
         duration: float | None = None,
         *,
         return_webp: bool = False,
+        postprocess_webp=None,
 ) -> str | bytes:
     output_webp_path, temp_paths = await asyncio.to_thread(
         _build_animated_sticker_webp,
@@ -1250,6 +1251,12 @@ async def animated_sticker_from_bytes(
         if return_webp:
             with open(output_webp_path, "rb") as file:
                 return file.read()
+        if postprocess_webp is not None:
+            with open(output_webp_path, "rb") as file:
+                webp_bytes = file.read()
+            webp_bytes = await postprocess_webp(webp_bytes)
+            with open(output_webp_path, "wb") as file:
+                file.write(webp_bytes)
         gif_url = await _upload_to_tmpfile(output_webp_path)
         return gif_url
 

@@ -7,10 +7,17 @@ from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agents.describe_image.agent import describe_image_agent
+from agents.describe_sticker.agent import describe_sticker_metadata
 from api.routes.webhook.waha.handles.core import clean_text
 from api.routes.webhook.waha.handles.image.gallery import list_images, search_images
 from agents.modify_image.agent import generate_image
 from api.routes.webhook.waha.handles.image.picture import get_pictures
+from api.routes.webhook.waha.handles.image.sticker_metadata import (
+    StickerMetadataOptions,
+    embed_sticker_metadata,
+    is_webp_bytes,
+    resolve_sticker_metadata_options,
+)
 from api.routes.webhook.waha.handles.social import (
     download_twitter_card,
     download_twitter_media,
@@ -207,6 +214,70 @@ async def handle_image_command(
         )
 
 
+async def _apply_sticker_metadata(
+        webp_bytes: bytes,
+        *,
+        db: AsyncSession,
+        db_message: Message | None,
+        options: StickerMetadataOptions,
+        audio_bytes: bytes | None = None,
+) -> bytes:
+    if not options.enabled or not is_webp_bytes(webp_bytes):
+        return webp_bytes
+
+    publisher = options.publisher
+    if options.should_describe:
+        try:
+            publisher = await describe_sticker_metadata(
+                db,
+                getattr(db_message, "user_id", None),
+                getattr(db_message, "message_id", None),
+                webp_bytes,
+                audio_bytes=audio_bytes,
+                group_id=getattr(db_message, "group_id", None),
+            )
+        except Exception as error:
+            try:
+                await logger.warning(
+                    "Sticker",
+                    "MetadataDescriptionFailed",
+                    f"message_id={getattr(db_message, 'message_id', None)} error={type(error).__name__}: {error}",
+                )
+            except Exception:
+                pass
+            publisher = ""
+
+    return embed_sticker_metadata(
+        webp_bytes,
+        pack_name=options.pack_name,
+        publisher=publisher or "",
+    )
+
+
+async def _apply_sticker_metadata_base64(
+        webp_base64: str,
+        *,
+        db: AsyncSession,
+        db_message: Message | None,
+        options: StickerMetadataOptions,
+) -> str:
+    if not options.enabled or not isinstance(webp_base64, str):
+        return webp_base64
+    try:
+        raw_bytes = base64.b64decode(webp_base64, validate=True)
+    except Exception:
+        return webp_base64
+    if not is_webp_bytes(raw_bytes):
+        return webp_base64
+    updated = await _apply_sticker_metadata(
+        raw_bytes,
+        db=db,
+        db_message=db_message,
+        options=options,
+    )
+    return base64.b64encode(updated).decode("ascii")
+
+
 async def handle_generate_sticker_command(
         remote_id: str,
         user_id: int,
@@ -247,6 +318,13 @@ async def handle_generate_sticker_command(
             caption_text=str(params.get("caption") or params.get("text") or "").strip(),
             no_color=_param_enabled(params.get("no_color", params.get("no-color", "false"))),
             direction=params.get("direction"),
+        )
+        metadata_options = resolve_sticker_metadata_options(params)
+        sticker_base64 = await _apply_sticker_metadata_base64(
+            sticker_base64,
+            db=db,
+            db_message=db_message,
+            options=metadata_options,
         )
         await send_sticker(remote_id, sticker_base64)
     except Exception as error:
@@ -301,12 +379,29 @@ async def handle_sticker_command(
             if norm_key not in params and k not in params:
                 params[norm_key] = str(v).lower() if isinstance(v, bool) else str(v)
     audio_enabled = _param_enabled(params.get("audio", False))
+    metadata_options = resolve_sticker_metadata_options(params)
     video_cut = params.get("cut-video", params.get("cut"))
     if audio_enabled and video_cut is None:
         video_cut = "0-"
 
+    async def postprocess_webp(webp_bytes: bytes, *, audio: bytes | None = None) -> bytes:
+        return await _apply_sticker_metadata(
+            webp_bytes,
+            db=db,
+            db_message=db_message,
+            options=metadata_options,
+            audio_bytes=audio,
+        )
+
     async def deliver(sticker, *, animated=False, video=None):
         if not audio_enabled:
+            if not animated and metadata_options.enabled:
+                sticker = await _apply_sticker_metadata_base64(
+                    sticker,
+                    db=db,
+                    db_message=db_message,
+                    options=metadata_options,
+                )
             sender = send_animated_sticker if animated else send_sticker
             await sender(remote_id, sticker)
             return
@@ -319,6 +414,7 @@ async def handle_sticker_command(
             webp = sticker if animated else base64.b64decode(sticker)
             await deliver_sound_sticker(
                 remote_id, db_message, db, webp, video, params, _load_source_media_bytes,
+                postprocess_webp=postprocess_webp if metadata_options.enabled else None,
             )
         except (StickerAudioUnavailable, MediaTagBusy) as error:
             await send_message(remote_id, str(error), db_message.message_id)
@@ -440,6 +536,7 @@ async def handle_sticker_command(
                 effect_size=params.get("size", 1.0),
                 duration=params.get("duration"),
                 **({"return_webp": True} if audio_enabled else {}),
+                **({"postprocess_webp": postprocess_webp} if metadata_options.enabled and not audio_enabled else {}),
             )
             video = media_bytes if media_type == "video" else None
             await deliver(sticker_url, animated=True, video=video)
@@ -580,6 +677,7 @@ async def handle_sticker_command(
                 effect_size=params.get("size", 1.0),
                 duration=params.get("duration"),
                 **({"return_webp": True} if audio_enabled else {}),
+                **({"postprocess_webp": postprocess_webp} if metadata_options.enabled and not audio_enabled else {}),
             )
         except Exception as error:
             await logger.error(

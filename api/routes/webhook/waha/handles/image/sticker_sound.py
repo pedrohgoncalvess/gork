@@ -99,7 +99,17 @@ def _prepare_sticker_audio(source, webp, video, params):
     )
 
 
-async def deliver_sound_sticker(destination, message, db, webp, video, params, load_media):
+async def deliver_sound_sticker(
+        destination,
+        message,
+        db,
+        webp,
+        video,
+        params,
+        load_media,
+        *,
+        postprocess_webp=None,
+):
     async with pending_media_tag(message.user_id, "audio") as tag:
         source = video
         if tag:
@@ -111,6 +121,8 @@ async def deliver_sound_sticker(destination, message, db, webp, video, params, l
         if not source:
             raise StickerAudioUnavailable("Use um vídeo com áudio ou marque um áudio com !tag.")
         audio, duration = await asyncio.to_thread(_prepare_sticker_audio, source, webp, video, params)
+        if postprocess_webp is not None:
+            webp = await postprocess_webp(webp, audio=audio)
         reference = await get_reference(message.message_id)
         # Use the actual chat address supplied by WAHA (including @lid in DMs).
         chat = reference["chat_id"] if reference else destination

@@ -31,6 +31,9 @@ PARAMS = (
     "quality",
     "resize",
     "voice",
+    "metadata",
+    "pack",
+    "author",
 )
 
 PARAM_DEFAULTS = {
@@ -45,6 +48,7 @@ PARAM_DEFAULTS = {
     "tweet": False,
     "audio": False,
     "resize": False,
+    "metadata": True,
 }
 
 _CUT_TIMESTAMP = r"\d+(?::\d+)?(?:\.\d+)?"
