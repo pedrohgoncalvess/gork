@@ -59,6 +59,11 @@ agents:
     model: google/gemini-2.5-flash-lite
     prompt_path: agents/describe_video/prompt.md
 
+  - name: describe-sticker
+    description: Agent responsible for generating short searchable metadata descriptions for outgoing stickers (including sound stickers).
+    model: google/gemini-2.5-flash-lite
+    prompt_path: agents/describe_sticker/prompt.md
+
   - name: web-search
     description: Agent responsible for summarizing web search results.
     model: qwen/qwen3.6-flash

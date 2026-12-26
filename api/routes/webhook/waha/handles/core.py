@@ -61,6 +61,9 @@ COMMANDS = [
             (":blur", "Aplica desfoque à imagem do sticker (0 a 100).", [("50", "Desfoque médio (50)"), ("100", "Desfoque máximo (100)")]),
             (":resize", "Redimensiona a imagem para virar figurinha, mantendo a proporção. (Se for só :resize, ajusta para o tamanho padrão).", [("t", "Verdadeiro")]),
             (":dead", "Cria uma lápide com a foto e o texto da mensagem citada.", [("t", "Verdadeiro"),]),
+            (":metadata", "Controla os metadados EXIF da figurinha (ativo por padrão). Use :metadata ou :metadata=false para enviar sem metadados e sem gerar descrição.", [("false", "Desativa metadados e descrição automática")]),
+            (":pack", "Define o nome do pacote nos metadados (padrão: Gork). Ao informar, não gera descrição automática.", [("\"Meu Pack\"", "Nome do pacote")]),
+            (":author", "Define o autor/descrição nos metadados (padrão: descrição gerada automaticamente). Ao informar, não gera descrição automática.", [("\"Minha descrição\"", "Texto do autor/descrição")]),
         ]
     ),
     ("!english", "", "hidden", []),
@@ -214,7 +217,7 @@ def clean_text(text: str | None, remove_mentions: bool = True) -> str:
     if remove_mentions:
         treated_text = re.compile(r'@\d{6,15}').sub('', treated_text)
     treated_text = re.sub(SPACED_CUT_PATTERN, '', treated_text, flags=re.IGNORECASE)
-    treated_text = re.compile(r'\s*:[a-zA-Z-]+(?:=\S+)?').sub('', treated_text)
+    treated_text = re.compile(r'''\s*:[a-zA-Z-]+(?:=(?:"[^"]*"|'[^']*'|\S+))?''').sub('', treated_text)
     return treated_text.strip()
 
 

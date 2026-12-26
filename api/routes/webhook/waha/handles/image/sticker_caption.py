@@ -81,6 +81,47 @@ def add_caption_to_image(
     return img
 
 
+def add_trust_seal_to_image(img: Image.Image, label: str = "GTS") -> Image.Image:
+    """Draw a small semi-transparent Gork Trust Seal badge in the bottom-right corner."""
+    composed = img.convert("RGBA").copy()
+    width, height = composed.size
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    font_size = max(14, round(height * 0.036))
+    font = _load_text_font(font_size)
+    bbox = draw.textbbox((0, 0), label, font=font)
+    text_w = bbox[2] - bbox[0]
+    text_h = bbox[3] - bbox[1]
+
+    pad_x = max(8, round(font_size * 0.55))
+    pad_y = max(4, round(font_size * 0.28))
+    badge_w = text_w + (pad_x * 2)
+    badge_h = text_h + (pad_y * 2)
+    margin = max(8, round(min(width, height) * 0.02))
+
+    x1 = width - margin
+    y1 = height - margin
+    x0 = max(0, x1 - badge_w)
+    y0 = max(0, y1 - badge_h)
+    radius = max(4, badge_h // 2)
+
+    draw.rounded_rectangle(
+        (x0, y0, x1, y1),
+        radius=radius,
+        fill=(15, 18, 24, 135),
+        outline=(255, 255, 255, 115),
+        width=1,
+    )
+
+    text_x = x0 + (badge_w - text_w) // 2 - bbox[0]
+    text_y = y0 + (badge_h - text_h) // 2 - bbox[1]
+    draw.text((text_x, text_y), label, font=font, fill=(255, 255, 255, 225))
+
+    composed.alpha_composite(overlay)
+    return composed if img.mode == "RGBA" else composed.convert(img.mode)
+
+
 def _draw_meme_text(img: Image.Image, draw, text: str, width: int, height: int, position: str = "top", size_param: str = "l"):
     margin_x = int(width * 0.05)
     usable_width = width - (2 * margin_x)
