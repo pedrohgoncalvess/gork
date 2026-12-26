@@ -1,3 +1,4 @@
+import base64
 import json
 from datetime import datetime
 from types import SimpleNamespace
@@ -49,6 +50,7 @@ from services import (
     is_feature_blocked,
     log_blocked_request,
 )
+from services.action_artifacts import ActionArtifact
 from services.action_rate_limiter import reserve_audio_action
 from services.outgoing_mentions import resolve_outgoing_mentions
 from agents.audio_generation.agent import text_to_speech
@@ -169,6 +171,7 @@ async def handle_conversation_agent(
             user_id=user.id,
             last_message_id=db_message.id,
             group_id=db_message.group_id,
+            context=context,
         )
 
         await _dispatch_gork_response(
@@ -222,6 +225,7 @@ async def _dispatch_gork_response(
                     last_message_id=db_message.id,
                     group_id=group_id,
                     additional_context=additional_context,
+                    context=context,
                 )
             except Exception as retry_error:
                 await logger.error(
@@ -289,6 +293,15 @@ async def _dispatch_gork_response(
                 await send_message(remote_id, BLACK_LIST_MESSAGE, message_id)
                 return
 
+    artifacts: dict[str, ActionArtifact] = {}
+    referenced_artifacts = {
+        key.strip()
+        for item in actions
+        if isinstance(item, dict)
+        and isinstance((item.get("parameters") or {}).get("from_artifact"), str)
+        and (key := (item.get("parameters") or {}).get("from_artifact", "").strip())
+    }
+
     for action in actions:
         action_type = action.get("action")
 
@@ -306,7 +319,9 @@ async def _dispatch_gork_response(
                 web_search_depth=web_search_depth,
                 database_query_iteration=database_query_iteration,
                 database_context=database_context,
-                is_first_message=message_type == 0
+                is_first_message=message_type == 0,
+                artifacts=artifacts,
+                referenced_artifacts=referenced_artifacts,
             )
 
             if action_type == "message":
@@ -382,6 +397,7 @@ async def _continue_with_database_queries(
         last_message_id=db_message.id,
         group_id=group_id,
         additional_context=additional_context,
+        context=context,
     )
 
     await _dispatch_gork_response(
@@ -542,6 +558,39 @@ def _format_database_query_context(
     )
 
 
+def _should_deliver_artifact(params: dict[str, Any], referenced_artifacts: set[str] | None) -> bool:
+    if "deliver" in params and params["deliver"] is not None:
+        return bool(params["deliver"])
+    save_as = params.get("save_as")
+    if isinstance(save_as, str) and save_as.strip() and referenced_artifacts:
+        if save_as.strip() in referenced_artifacts or "last" in referenced_artifacts:
+            return False
+    return True
+
+
+def _store_artifact(
+        artifacts: dict[str, ActionArtifact] | None,
+        params: dict[str, Any],
+        artifact: ActionArtifact,
+) -> None:
+    if artifacts is None:
+        return
+    artifacts["last"] = artifact
+    save_as = params.get("save_as")
+    if isinstance(save_as, str) and save_as.strip():
+        artifacts[save_as.strip()] = artifact
+
+
+def _resolve_input_artifact(
+        artifacts: dict[str, ActionArtifact] | None,
+        params: dict[str, Any],
+) -> tuple[ActionArtifact | None, bool]:
+    key = params.get("from_artifact")
+    if not isinstance(key, str) or not key.strip():
+        return None, False
+    return (artifacts or {}).get(key.strip()), True
+
+
 async def _dispatch_action(
         action_type: str,
         action: dict,
@@ -555,7 +604,9 @@ async def _dispatch_action(
         web_search_depth: int = 0,
         database_query_iteration: int = 0,
         database_context: str = "",
-        is_first_message: bool = True
+        is_first_message: bool = True,
+        artifacts: dict[str, ActionArtifact] | None = None,
+        referenced_artifacts: set[str] | None = None,
 ) -> bool:
     params = action.get("parameters", {}) or {}
     message_repo = MessageRepository(db)
@@ -683,6 +734,25 @@ async def _dispatch_action(
         return True
 
     elif action_type == "sticker":
+        input_artifact, wants_artifact = _resolve_input_artifact(artifacts, params)
+        if wants_artifact:
+            if input_artifact is None or input_artifact.kind != "image":
+                await send_message(
+                    remote_id,
+                    "Não consegui usar a imagem do passo anterior para criar a figurinha.",
+                    db_message.message_id,
+                )
+                return True
+            await handle_sticker_command(
+                remote_id=remote_id,
+                db_message=db_message,
+                db=db,
+                context={},
+                action_params=params,
+                source_artifact_bytes=input_artifact.data,
+            )
+            return True
+
         message_id = params.get("message_id")
         referred_message = db_message
         if message_id is not None:
@@ -759,19 +829,55 @@ async def _dispatch_action(
         return True
 
     elif action_type == "image":
+        deliver = _should_deliver_artifact(params, referenced_artifacts)
         image_options = {}
         if params.get("spontaneous") is True:
             image_options["action_params"] = params
-        await handle_image_command(
+        if not deliver:
+            image_options["deliver"] = False
+        generated_b64 = await handle_image_command(
             remote_id=remote_id,
             user_id=user.id,
             db_message=db_message,
             context=context,
             **image_options,
         )
+        if isinstance(generated_b64, str) and generated_b64:
+            try:
+                _store_artifact(
+                    artifacts,
+                    params,
+                    ActionArtifact(
+                        kind="image",
+                        data=base64.b64decode(generated_b64),
+                        mime_type="image/png",
+                    ),
+                )
+            except Exception:
+                pass
+        elif not deliver:
+            return False
         return True
 
     elif action_type == "video":
+        input_artifact, wants_artifact = _resolve_input_artifact(artifacts, params)
+        if wants_artifact:
+            if input_artifact is None or input_artifact.kind != "image":
+                await send_message(
+                    remote_id,
+                    "Não consegui usar a imagem do passo anterior para gerar o vídeo.",
+                    db_message.message_id,
+                )
+                return True
+            await handle_video_command(
+                remote_id=remote_id,
+                user_id=user.id,
+                db_message=db_message,
+                db=db,
+                action_params=params,
+                source_image_bytes=input_artifact.data,
+            )
+            return True
         await handle_video_command(
             remote_id=remote_id,
             user_id=user.id,
@@ -782,6 +888,25 @@ async def _dispatch_action(
         return True
 
     elif action_type == "describe":
+        input_artifact, wants_artifact = _resolve_input_artifact(artifacts, params)
+        if wants_artifact:
+            if input_artifact is None or input_artifact.kind != "image":
+                await send_message(
+                    remote_id,
+                    "Não encontrei a imagem gerada no passo anterior para descrever.",
+                    db_message.message_id,
+                )
+                return True
+            await handle_describe_image_command(
+                remote_id=remote_id,
+                db_message=db_message,
+                user_id=user.id,
+                db=db,
+                group_id=group_id,
+                image_base64=base64.b64encode(input_artifact.data).decode("ascii"),
+            )
+            return True
+
         message_id = params.get("message_id")
         referred_message = None
         if message_id is not None:
@@ -848,6 +973,7 @@ async def _dispatch_action(
                 last_message_id=db_message.id,
                 group_id=group_id,
                 additional_context=force_context,
+                context=context,
             )
             await _dispatch_gork_response(
                 raw_response=raw_response,
@@ -896,6 +1022,7 @@ async def _dispatch_action(
             last_message_id=db_message.id,
             group_id=group_id,
             additional_context=additional_context,
+            context=context,
         )
         await _dispatch_gork_response(
             raw_response=raw_response,

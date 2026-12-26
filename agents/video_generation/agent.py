@@ -321,12 +321,36 @@ async def _quoted_media_reference(
     )
 
 
+async def _image_bytes_reference(media_bytes: bytes) -> dict:
+    if not media_bytes or len(media_bytes) > MAX_REFERENCE_BYTES:
+        raise VideoRequestError("A imagem de referência está vazia ou ultrapassa 95 MB.")
+    try:
+        with Image.open(BytesIO(media_bytes)) as image:
+            image_format = str(image.format or "JPEG").upper()
+    except Exception as error:
+        raise VideoRequestError("A imagem de referência está corrompida.") from error
+    extension, mime_type = {
+        "PNG": ("png", "image/png"),
+        "WEBP": ("webp", "image/webp"),
+    }.get(image_format, ("jpg", "image/jpeg"))
+    media_url = await upload_temporary_file(
+        media_bytes,
+        f"chained-video-reference.{extension}",
+        mime_type,
+    )
+    return {
+        "type": "image_url",
+        "image_url": {"url": media_url},
+    }
+
+
 async def handle_video_command(
     remote_id: str,
     user_id: int,
     db_message: Message,
     db: AsyncSession,
     action_params: dict | None = None,
+    source_image_bytes: bytes | None = None,
 ) -> None:
     from api.routes.webhook.waha.handles.core import clean_text
 
@@ -359,7 +383,11 @@ async def handle_video_command(
         if gork_user:
             mentions = [user for user in mentions if user.id != gork_user.id]
         references = await _reference_images(mentions)
-        quoted_reference = await _quoted_media_reference(db_message, db)
+        chained_reference = None
+        if source_image_bytes is not None:
+            chained_reference = await _image_bytes_reference(source_image_bytes)
+            references.append(chained_reference)
+        quoted_reference = None if chained_reference else await _quoted_media_reference(db_message, db)
         if quoted_reference:
             references.append(quoted_reference[0])
     except VideoRequestError as error:
@@ -387,6 +415,11 @@ async def handle_video_command(
         f"Reference [{index}] identifies {user.name or 'Usuário'}"
         for index, user in enumerate(mentions, start=1)
     ]
+    if chained_reference:
+        chained_index = len(manifest_entries) + 1
+        manifest_entries.append(
+            f"Reference [{chained_index}] is the image generated in the previous step"
+        )
     if quoted_reference:
         quoted_index = len(manifest_entries) + 1
         manifest_entries.append(

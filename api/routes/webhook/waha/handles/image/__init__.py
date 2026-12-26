@@ -161,7 +161,9 @@ async def handle_image_command(
         db_message: Message,
         action_params: Optional[dict] = None,
         context: dict | None = None,
-):
+        *,
+        deliver: bool = True,
+) -> str | None:
     try:
         # Only spontaneous creations accept a model-written scene. Explicit
         # requests keep the user's words; never forward model-selected people.
@@ -186,7 +188,7 @@ async def handle_image_command(
             "Tive um problema inesperado ao gerar a imagem. Tente novamente.",
             db_message,
         )
-        return
+        return None
 
     if not result.success or not result.image_base64:
         await _send_image_error(
@@ -194,7 +196,10 @@ async def handle_image_command(
             result.user_message or "Não foi possível gerar a imagem. Tente novamente.",
             db_message,
         )
-        return
+        return None
+
+    if not deliver:
+        return result.image_base64
 
     try:
         await send_image(
@@ -212,6 +217,8 @@ async def handle_image_command(
             "A imagem foi gerada, mas não consegui enviá-la. Tente novamente.",
             db_message,
         )
+        return None
+    return result.image_base64
 
 
 async def _apply_sticker_metadata(
@@ -286,7 +293,7 @@ async def handle_generate_sticker_command(
         action_params: dict | None = None,
         context: dict | None = None,
 ) -> None:
-    """Generate an image and feed it directly into the static sticker pipeline."""
+    """Generate an image and feed it directly into the static or animated sticker pipeline."""
     params = action_params or {}
     result = await generate_image(
         user_id,
@@ -305,21 +312,61 @@ async def handle_generate_sticker_command(
 
     try:
         image_bytes = base64.b64decode(result.image_base64, validate=True)
+        caption_text = str(params.get("caption") or params.get("text") or "").strip()
+        remove_background = _remove_background_enabled(params)
+        fill = _fill_enabled(params)
+        blur = _parse_blur(params)
+        font_size = str(params.get("font_size", params.get("font-size", "l")))
+        no_color = _param_enabled(params.get("no_color", params.get("no-color", "false")))
+        direction = params.get("direction")
+        metadata_options = resolve_sticker_metadata_options(params)
+        effect = params.get("effect")
+
+        if isinstance(effect, str) and effect.strip():
+            from api.routes.webhook.waha.handles.image.sticker_animated import animated_sticker_from_bytes
+
+            async def postprocess_webp(webp_bytes: bytes, *, audio: bytes | None = None) -> bytes:
+                return await _apply_sticker_metadata(
+                    webp_bytes,
+                    db=db,
+                    db_message=db_message,
+                    options=metadata_options,
+                    audio_bytes=audio,
+                )
+
+            speed = float(params.get("speed", 1.0))
+            sticker_url = await animated_sticker_from_bytes(
+                image_bytes,
+                caption_text,
+                effect.strip(),
+                fill,
+                font_size,
+                remove_background=remove_background,
+                speed=speed,
+                blur=blur,
+                no_color=no_color,
+                direction=direction,
+                effect_size=params.get("size", 1.0),
+                duration=params.get("duration"),
+                **({"postprocess_webp": postprocess_webp} if metadata_options.enabled else {}),
+            )
+            await send_animated_sticker(remote_id, sticker_url)
+            return
+
         from api.routes.webhook.waha.handles.image.sticker_static import static_sticker
 
         sticker_base64 = await static_sticker(
             db_message=db_message,
             db=db,
-            remove_background=_remove_background_enabled(params),
-            fill=_fill_enabled(params),
-            blur=_parse_blur(params),
-            font_size_param=str(params.get("font_size", params.get("font-size", "l"))),
+            remove_background=remove_background,
+            fill=fill,
+            blur=blur,
+            font_size_param=font_size,
             source_image_bytes=image_bytes,
-            caption_text=str(params.get("caption") or params.get("text") or "").strip(),
-            no_color=_param_enabled(params.get("no_color", params.get("no-color", "false"))),
-            direction=params.get("direction"),
+            caption_text=caption_text,
+            no_color=no_color,
+            direction=direction,
         )
-        metadata_options = resolve_sticker_metadata_options(params)
         sticker_base64 = await _apply_sticker_metadata_base64(
             sticker_base64,
             db=db,
@@ -370,6 +417,7 @@ async def handle_sticker_command(
         db: AsyncSession,
         context: dict | None = None,
         action_params: dict | None = None,
+        source_artifact_bytes: bytes | None = None,
 ):
     message_repo = MessageRepository(db)
     params = parse_params(db_message.content if db_message and db_message.content else "")
@@ -564,10 +612,10 @@ async def handle_sticker_command(
         return
 
     source_message = db_message
-    source_kind = _context_media_kind(context, "message")
+    source_kind = "image" if source_artifact_bytes is not None else _context_media_kind(context, "message")
     source_media = None
     source_message_id = _context_media_id(context, "message", source_kind) or db_message.message_id
-    if db_message.media_id:
+    if source_artifact_bytes is None and db_message.media_id:
         media_repo = MediaRepository(db)
         media = await media_repo.find_by_id(db_message.media_id)
         if media:
@@ -612,13 +660,20 @@ async def handle_sticker_command(
             source_message_id = quoted_source_id
 
     caption_text = None
-    if source_kind and str(params.get("text")).strip().lower() in _NEGATIVE_PARAM_VALUES:
+    if source_artifact_bytes is not None:
+        raw_caption = (action_params or {}).get("caption")
+        if raw_caption is None:
+            raw_text = (action_params or {}).get("text")
+            if raw_text is not None and str(raw_text).strip().lower() not in _NEGATIVE_PARAM_VALUES:
+                raw_caption = raw_text
+        caption_text = str(raw_caption or "").strip()
+    elif source_kind and str(params.get("text")).strip().lower() in _NEGATIVE_PARAM_VALUES:
         # Keep a new caption written in the reply while omitting the media's caption.
         caption_text = "" if current_has_media else clean_text(current_content)
 
     effect = params.get("effect")
-    source_bytes = None
-    if source_message and (
+    source_bytes = source_artifact_bytes
+    if source_bytes is None and source_message and (
             source_kind in ("video", "sticker")
             or (effect and source_kind == "image")
     ):
@@ -748,10 +803,13 @@ async def handle_describe_image_command(
         db_message: Message,
         user_id: int,
         db: AsyncSession,
-        group_id: Optional[int] = None
+        group_id: Optional[int] = None,
+        image_base64: str | None = None,
 ):
     error_message = "Não encontrei uma imagem para descrever."
-    if db_message.media_id:
+    if image_base64:
+        message = db_message
+    elif db_message.media_id:
         message = db_message
     else:
         if not db_message.quoted_message_id:
@@ -767,7 +825,7 @@ async def handle_describe_image_command(
 
         message = quoted_message
 
-    resume = await describe_image_agent(db, user_id, message)
+    resume = await describe_image_agent(db, user_id, message, image_base64=image_base64)
     await send_message(remote_id, resume)
     return
 
