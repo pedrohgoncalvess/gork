@@ -57,6 +57,7 @@ async def _load_group_reply_chain(message, messages_by_id, message_repo):
 def _build_group_request_messages(
         system_prompt, last_message, history_messages, reply_chain,
         messages_by_id, media_by_id, users_map, gork_user_id, *, addressed_to_gork: bool,
+        context_quote: str = "", quoted_sender_name: str = "",
 ):
     """Keep background chronological and make the active sender/thread explicit."""
     chain_ids = {message.id for message in reply_chain}
@@ -88,23 +89,35 @@ def _build_group_request_messages(
 
     sender = last_message.sender
     current_sender_name = sender.name if sender and sender.name else "Usuário Desconhecido"
+    reply_chain_entries = [
+        {
+            "role": "assistant" if message.user_id == gork_user_id else "user",
+            "message": _format_group_message_content(
+                message, messages_by_id, media_by_id, users_map,
+            ),
+        }
+        for message in reply_chain
+    ]
+    if not reply_chain_entries and context_quote:
+        reply_chain_entries.append({
+            "role": "user",
+            "message": (
+                f"[quoted_message_not_in_history; sender={quoted_sender_name or 'Usuário Desconhecido'}]\n"
+                f"{context_quote}"
+            ),
+        })
+
     envelope = {
         "context_type": "CURRENT_MESSAGE",
         "current_message_id": last_message.id,
         "current_sender_id": last_message.user_id,
         "current_sender_name": current_sender_name,
         "addressed_to_you": addressed_to_gork,
-        "reply_chain": [
-            {
-                "role": "assistant" if message.user_id == gork_user_id else "user",
-                "message": _format_group_message_content(
-                    message, messages_by_id, media_by_id, users_map,
-                ),
-            }
-            for message in reply_chain
-        ],
+        "reply_chain": reply_chain_entries,
         "message": _format_group_message_content(
             last_message, messages_by_id, media_by_id, users_map,
+            context_quote=context_quote if not last_message.quoted_message_id else "",
+            quoted_sender_name=quoted_sender_name,
         ),
     }
     messages.append({"role": "user", "content": json.dumps(envelope, ensure_ascii=False)})
@@ -121,25 +134,62 @@ def replace_mentions(content: str, users_map: dict) -> str:
     return content
 
 
-def _message_body(message, media_by_id: dict[int, object]) -> str:
-    content = message.content or ""
-    if content:
-        return content
-    if not message.media_id:
-        return ""
-
-    media = media_by_id.get(message.media_id)
+def _media_marker(media, *, include_description: bool = True) -> str:
     media_type = media.type if media and media.type else "unknown"
-    description = media.description.strip() if media and media.description else ""
+    description = media.description.strip() if include_description and media and media.description else ""
     if description:
         return f"[Media: {media_type}; description: {description[:600]}]"
     return f"[Media: {media_type}]"
+
+
+def _message_body(message, media_by_id: dict[int, object]) -> str:
+    content = message.content or ""
+    if not message.media_id:
+        return content
+
+    media = media_by_id.get(message.media_id)
+    description = media.description.strip() if media and media.description else ""
+    include_description = bool(description) and (not content or description != content.strip())
+    marker = _media_marker(media, include_description=include_description)
+    if content:
+        return f"{marker}\n{content}"
+    return marker
+
+
+def _format_context_quote(
+        context: dict | None,
+        users_map: dict[str, str] | None = None,
+) -> str:
+    if not context:
+        return ""
+    media_type = next(
+        (kind for kind in ("image", "video", "sticker", "audio") if context.get(f"{kind}_quote")),
+        None,
+    )
+    raw_text = context.get("text_quote")
+    if isinstance(raw_text, (tuple, list)):
+        quote_text = str(raw_text[0] or "").strip() if raw_text else ""
+    elif isinstance(raw_text, str):
+        quote_text = raw_text.strip()
+    else:
+        quote_text = ""
+
+    if quote_text and users_map:
+        quote_text = replace_mentions(quote_text, users_map)
+
+    parts = []
+    if media_type:
+        parts.append(f"[Media: {media_type}]")
+    if quote_text:
+        parts.append(quote_text)
+    return "\n".join(parts)
 
 
 def _format_direct_message_content(
         message,
         messages_by_id: dict[int, object],
         media_by_id: Optional[dict[int, object]] = None,
+        context_quote: str = "",
 ) -> str:
     """Format one DM turn while preserving actionable message metadata."""
     media_by_id = media_by_id or {}
@@ -158,6 +208,8 @@ def _format_direct_message_content(
                 parts.append(f"[replying_to={quoted.id}: {quoted_content}]")
         else:
             parts.append(f"[replying_to_message_id={message.quoted_message_id}]")
+    elif context_quote:
+        parts.append(f"[replying_to_quoted_message: {context_quote}]")
 
     parts.append(content)
     return "\n".join(parts)
@@ -168,6 +220,8 @@ def _format_group_message_content(
         messages_by_id: dict[int, object],
         media_by_id: dict[int, object],
         users_map: dict[str, str],
+        context_quote: str = "",
+        quoted_sender_name: str = "",
 ) -> str:
     content = replace_mentions(_message_body(message, media_by_id), users_map)
     if not content:
@@ -188,6 +242,11 @@ def _format_group_message_content(
             )
         else:
             parts.append(f"[replying_to_message_id={message.quoted_message_id}]")
+    elif context_quote:
+        parts.append(
+            f"[replying_to_quoted_message; sender={quoted_sender_name or 'Usuário Desconhecido'}: "
+            f"{context_quote}]"
+        )
 
     parts.append(content)
     return "\n".join(parts)
@@ -201,6 +260,7 @@ async def conversation_agent(
         additional_context: str = "",
         *,
         agent_name: str,
+        context: Optional[dict] = None,
 ) -> str:
     agent_repo = AgentRepository(db)
     model_conversation_repo = ModelConversationRepository(db)
@@ -370,14 +430,29 @@ async def conversation_agent(
     system_prompt = system_prompt.replace("$$ADDITIONAL_CONTEXT$$", additional_context)
     system_prompt = system_prompt.replace("$$CURRENT_DATE$$", now.strftime("%B %d, %Y"))
 
+    context_quote = ""
+    quoted_sender_name = ""
+    if not last_message.quoted_message_id and context:
+        context_quote = _format_context_quote(context, users_map if group_id else None)
+        quoted_sender_id = context.get("quoted_sender")
+        if quoted_sender_id:
+            quoted_sender_name = users_map.get(str(quoted_sender_id), "")
+
     if prompt_disabled(agent):
         system_prompt = ""
-        request_messages = [{"role": "user", "content": _format_direct_message_content(last_message, messages_rel, media_by_id)}]
+        request_messages = [{
+            "role": "user",
+            "content": _format_direct_message_content(
+                last_message, messages_rel, media_by_id, context_quote=context_quote,
+            ),
+        }]
     elif group_id is not None:
         request_messages = _build_group_request_messages(
             system_prompt, last_message, history_messages, reply_chain,
             messages_rel, media_by_id, users_map, user_gork.id,
             addressed_to_gork=addressed_to_gork,
+            context_quote=context_quote,
+            quoted_sender_name=quoted_sender_name,
         )
     else:
         request_messages = [{"role": "system", "content": system_prompt}]
@@ -389,7 +464,9 @@ async def conversation_agent(
                 "role": "assistant" if msg.user_id == user_gork.id else "user",
                 "content": content,
             })
-        latest_content = _format_direct_message_content(last_message, messages_rel, media_by_id)
+        latest_content = _format_direct_message_content(
+            last_message, messages_rel, media_by_id, context_quote=context_quote,
+        )
         request_messages.append({"role": "user", "content": latest_content})
 
     payload_term_formatter = {

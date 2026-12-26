@@ -388,6 +388,113 @@ class ImageRequestIsolationTests(unittest.IsolatedAsyncioTestCase):
         self.download.assert_awaited_once_with("quote")
         self.s3.connect.assert_not_awaited()
 
+    async def test_reply_fulfilling_quoted_image_command_uses_quoted_prompt_and_image(self):
+        self.message.media_id = None
+        self.message.content = "@5511888888888 faça o que ele pediu"
+        self.quote.content = "!image deixe esse homem careca"
+        gork = SimpleNamespace(id=99, name="Gork", phone_number="5511888888888", src_id="gork-lid", profile_pic_path=None)
+        self.user_repo.find_by_phone_or_id.side_effect = (
+            lambda identifier: gork if identifier == "5511888888888" else None
+        )
+
+        await _generate_image(1, self.message, context={"image_quote": "quote", "mentions": ["5511888888888"]})
+
+        payload = self.provider.await_args.args[0]
+        self.assertEqual(payload["prompt"], "deixe esse homem careca")
+        self.assertEqual(payload["input_references"], [
+            _image_reference(self.quoted_image, "primary", "").payload_item(),
+        ])
+        self.download.assert_awaited_once_with("quote")
+
+    async def test_reply_fulfilling_offline_quoted_image_command_uses_context_caption_and_image(self):
+        self.message.media_id = None
+        self.message.quoted_message_id = None
+        self.message.content = "@5511888888888 faça o que ele pediu"
+        self.message_repo.find_by_id.return_value = None
+
+        await _generate_image(
+            1,
+            self.message,
+            context={
+                "image_quote": "quote",
+                "text_quote": ("!image deixe esse homem careca", "quote"),
+            },
+        )
+
+        payload = self.provider.await_args.args[0]
+        self.assertEqual(payload["prompt"], "deixe esse homem careca")
+        self.assertEqual(payload["input_references"], [
+            _image_reference(self.quoted_image, "primary", "").payload_item(),
+        ])
+        self.download.assert_awaited_once_with("quote")
+
+    async def test_reply_fulfilling_two_hop_quoted_image_command_resolves_parent_photo(self):
+        parent_photo = SimpleNamespace(
+            id=12, user_id=5, group_id=7, message_id="photo", media_id=22,
+            content="", quoted_message_id=None,
+        )
+        self.quote.media_id = None
+        self.quote.group_id = 7
+        self.quote.quoted_message_id = 12
+        self.quote.content = "!image deixe esse homem careca"
+        self.message.group_id = 7
+        self.message.media_id = None
+        self.message.content = "@5511888888888 faça o que ele pediu"
+        self.message_repo.find_by_id.side_effect = lambda mid: {11: self.quote, 12: parent_photo}.get(mid)
+        self.download.side_effect = lambda mid: (
+            {"photo": self.quoted_image}[mid], "image",
+        )
+
+        await _generate_image(1, self.message, context={"text_quote": (self.quote.content, "quote")})
+
+        payload = self.provider.await_args.args[0]
+        self.assertEqual(payload["prompt"], "deixe esse homem careca")
+        self.assertEqual(payload["input_references"], [
+            _image_reference(self.quoted_image, "primary", "").payload_item(),
+        ])
+        self.download.assert_awaited_once_with("photo")
+
+    async def test_reply_fulfilling_quoted_image_command_resolves_me_to_quoted_author(self):
+        quoted_author = SimpleNamespace(
+            id=7, name="Carlos", profile_pic_path="carlos.jpg",
+            phone_number="5511777777777", src_id="carlos-lid",
+        )
+        self.message.media_id = None
+        self.message.content = "@5511888888888 faça o que ele pediu"
+        self.quote.media_id = None
+        self.quote.content = "!image coloque @me na lua"
+        self.user_repo.find_by_id.side_effect = lambda uid: quoted_author if uid == 7 else None
+
+        await _generate_image(1, self.message)
+
+        payload = self.provider.await_args.args[0]
+        self.assertEqual(payload["prompt"], "coloque Carlos na lua")
+        self.assertEqual(payload["input_references"], [
+            _image_reference(self.profile_image, "identity", "").payload_item(),
+        ])
+        self.user_repo.find_by_id.assert_awaited_once_with(7)
+        self.s3.get_image_base64.assert_awaited_once_with("whatsapp", "carlos.jpg")
+
+    async def test_quoted_image_falls_back_to_s3_when_waha_download_fails(self):
+        self.message.media_id = None
+        self.message.content = "@5511888888888 faça o que ele pediu"
+        self.quote.content = "!image deixe esse homem careca"
+        self.download.side_effect = ValueError("No WAHA media reference")
+        media_repo = SimpleNamespace(
+            find_by_id=AsyncMock(return_value=SimpleNamespace(bucket="whatsapp", path="saved/quote.png")),
+        )
+        self.s3.get_image_base64.return_value = self.quoted_image
+
+        with patch(f"{self.module}.MediaRepository", return_value=media_repo):
+            await _generate_image(1, self.message)
+
+        payload = self.provider.await_args.args[0]
+        self.assertEqual(payload["prompt"], "deixe esse homem careca")
+        self.assertEqual(payload["input_references"], [
+            _image_reference(self.quoted_image, "primary", "").payload_item(),
+        ])
+        self.s3.get_image_base64.assert_awaited_once_with("whatsapp", "saved/quote.png")
+
     async def test_image_handler_discards_agent_rewrites_even_without_literal_command(self):
         self.message.content = "troque a camiseta para azul"
         with (

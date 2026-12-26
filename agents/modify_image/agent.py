@@ -16,7 +16,7 @@ from database.models.base import User
 from database.models.manager import Command, Interaction
 from database.models.content import Message
 from database.operations.base import UserRepository
-from database.operations.content import MessageRepository
+from database.operations.content import MediaRepository, MessageRepository
 from database.operations.manager import (
     AgentRepository,
     CommandRepository,
@@ -342,23 +342,51 @@ async def _download_media_reference(
         message_id: str,
         role: str,
         label: str,
+        *,
+        db=None,
+        media_id: int | None = None,
 ) -> ImageInputReference:
+    image_base64 = None
+    download_error = None
     try:
         image_base64, _ = await download_media(message_id)
     except Exception as error:
-        raise ImageGenerationError(
-            "input_reference_download_failed",
-            f"Não consegui carregar a referência {label}.",
-            f"Failed to download {label} ({message_id}): {type(error).__name__}: {error}",
-        ) from error
+        download_error = error
+
+    if not image_base64 and db is not None and media_id is not None:
+        try:
+            media = await MediaRepository(db).find_by_id(media_id)
+            if media and media.bucket and media.path:
+                s3_client = S3Client()
+                await s3_client.connect()
+                image_base64 = await s3_client.get_image_base64(media.bucket, media.path)
+        except Exception:
+            image_base64 = None
 
     if not image_base64:
+        if download_error is not None:
+            raise ImageGenerationError(
+                "input_reference_download_failed",
+                f"Não consegui carregar a referência {label}.",
+                f"Failed to download {label} ({message_id}): {type(download_error).__name__}: {download_error}",
+            ) from download_error
         raise ImageGenerationError(
             "input_reference_download_failed",
             f"Não consegui carregar a referência {label}.",
             f"Empty media response for {label} ({message_id}).",
         )
     return _image_reference(image_base64, role, label)
+
+
+def _extract_context_text_quote(context: dict | None) -> str:
+    if not context:
+        return ""
+    raw = context.get("text_quote")
+    if isinstance(raw, (tuple, list)):
+        return str(raw[0] or "") if raw else ""
+    if isinstance(raw, str):
+        return raw
+    return ""
 
 
 def _provider_error(error: httpx.HTTPStatusError) -> ImageGenerationError:
@@ -594,14 +622,32 @@ async def _generate_image(
 
         gork_user = await user_repo.find_by_phone_or_id((await get_instance_number()))
 
+        # Quoted message handling
+        quoted_message = await message_repo.find_by_id(db_message.quoted_message_id) if db_message and db_message.quoted_message_id else None
+
         command, message_content = resolve_command(db_message.content if db_message else None)
         # An explicit image request keeps the user's wording.
         if command == "image":
             action_params = None
 
+        is_spontaneous = bool(action_params and action_params.get("prompt"))
+        quoted_raw_text = (
+            (quoted_message.content or "")
+            if quoted_message and quoted_message.content
+            else _extract_context_text_quote(context)
+        )
+        quoted_command, quoted_command_text = (
+            resolve_command(quoted_raw_text)
+            if (command != "image" and not is_spontaneous and quoted_raw_text)
+            else (None, "")
+        )
+        fulfilling_quoted_image_request = quoted_command == "image"
+
         raw_user_message = ""
-        if action_params and action_params.get("prompt"):
+        if is_spontaneous:
             raw_user_message = str(action_params.get("prompt"))
+        elif fulfilling_quoted_image_request:
+            raw_user_message = quoted_command_text
         elif db_message:
             raw_user_message = message_content if command == "image" else db_message.content or ""
 
@@ -612,6 +658,20 @@ async def _generate_image(
             mentioned_user = await user_repo.find_by_phone_or_id(str(identifier))
             if mentioned_user and all(user.id != mentioned_user.id for user in mentions):
                 mentions.append(mentioned_user)
+
+        if fulfilling_quoted_image_request:
+            if quoted_message:
+                for mentioned_user in await get_mentions_from_content(quoted_message, db):
+                    if all(user.id != mentioned_user.id for user in mentions):
+                        mentions.append(mentioned_user)
+            else:
+                quoted_mention_ids = list((context or {}).get("quoted_mentions", []))
+                quoted_mention_ids.extend(re.findall(r"@(\d{7,25})", quoted_raw_text))
+                for identifier in dict.fromkeys(quoted_mention_ids):
+                    mentioned_user = await user_repo.find_by_phone_or_id(str(identifier))
+                    if mentioned_user and all(user.id != mentioned_user.id for user in mentions):
+                        mentions.append(mentioned_user)
+
         explicitly_referenced_user_ids = {mention.id for mention in mentions}
 
         # Also support mentions passed in action_params
@@ -632,7 +692,13 @@ async def _generate_image(
 
         me_user = None
         if _has_me_mention(raw_user_message):
-            me_user = await user_repo.find_by_id(user_id)
+            if fulfilling_quoted_image_request:
+                if quoted_message and getattr(quoted_message, "user_id", None):
+                    me_user = await user_repo.find_by_id(quoted_message.user_id)
+                elif (context or {}).get("quoted_sender"):
+                    me_user = await user_repo.find_by_phone_or_id(str(context["quoted_sender"]))
+            else:
+                me_user = await user_repo.find_by_id(user_id)
             if me_user and all(user.id != me_user.id for user in mentions):
                 mentions.append(me_user)
             if me_user:
@@ -642,8 +708,6 @@ async def _generate_image(
             mentions = _exclude_gork_user(mentions, gork_user)
             explicitly_referenced_user_ids.discard(gork_user.id)
 
-        # Quoted message handling
-        quoted_message = await message_repo.find_by_id(db_message.quoted_message_id) if db_message and db_message.quoted_message_id else None
         quoted_image_id = (
             context.get("image_quote")
             if context and context.get("image_quote")
@@ -653,6 +717,25 @@ async def _generate_image(
                 else None
             )
         )
+        quoted_image_media_id = (
+            quoted_message.media_id
+            if quoted_message and quoted_message.media_id
+            else None
+        )
+        if (
+            fulfilling_quoted_image_request
+            and not quoted_image_id
+            and quoted_message
+            and getattr(quoted_message, "quoted_message_id", None)
+        ):
+            parent_quoted = await message_repo.find_by_id(quoted_message.quoted_message_id)
+            if (
+                parent_quoted
+                and parent_quoted.media_id
+                and getattr(parent_quoted, "group_id", None) == getattr(db_message, "group_id", None)
+            ):
+                quoted_image_id = parent_quoted.message_id
+                quoted_image_media_id = parent_quoted.media_id
 
         user_message = _clean_image_request(
             raw_user_message,
@@ -729,6 +812,8 @@ async def _generate_image(
                     message_image_id,
                     "primary",
                     "imagem principal da mensagem",
+                    db=db,
+                    media_id=db_message.media_id if db_message else None,
                 )
             )
         if quoted_image_id:
@@ -738,6 +823,8 @@ async def _generate_image(
                     quoted_image_id,
                     quoted_role,
                     "imagem da mensagem citada",
+                    db=db,
+                    media_id=quoted_image_media_id,
                 )
             )
         for photo_base64, user in identity_photos:

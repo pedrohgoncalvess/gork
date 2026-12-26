@@ -8,6 +8,7 @@ from sqlalchemy.dialects import postgresql
 
 from agents._shared.conversation import (
     _build_group_request_messages,
+    _format_context_quote,
     _load_group_reply_chain,
     _format_direct_message_content,
     _format_group_message_content,
@@ -183,6 +184,72 @@ class DirectMessageContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sender=Ana", formatted)
         self.assertIn("Media: image", formatted)
         self.assertIn("crescimento trimestral", formatted)
+
+    def test_group_turn_preserves_media_marker_alongside_caption_text(self):
+        message = SimpleNamespace(
+            id=50,
+            user_id=10,
+            content="!image deixe esse homem careca",
+            media_id=6,
+            quoted_message_id=None,
+            created_at=datetime(2026, 8, 16, 12, 30),
+            sender=SimpleNamespace(name="João"),
+        )
+        media = SimpleNamespace(id=6, type="image", description=None)
+
+        formatted = _format_group_message_content(message, {50: message}, {6: media}, {})
+
+        self.assertIn("[Media: image]\n!image deixe esse homem careca", formatted)
+
+    def test_audio_transcript_is_not_duplicated_with_media_description(self):
+        message = SimpleNamespace(
+            id=51,
+            user_id=10,
+            content="oi gork tudo bem",
+            media_id=7,
+            quoted_message_id=None,
+            created_at=datetime(2026, 8, 16, 12, 31),
+            sender=SimpleNamespace(name="João"),
+        )
+        media = SimpleNamespace(id=7, type="audio", description="oi gork tudo bem")
+
+        formatted = _format_group_message_content(message, {51: message}, {7: media}, {})
+
+        self.assertIn("[Media: audio]\noi gork tudo bem", formatted)
+        self.assertEqual(formatted.count("oi gork tudo bem"), 1)
+
+    def test_offline_quoted_image_caption_appears_in_group_reply_chain(self):
+        last_message = SimpleNamespace(
+            id=60,
+            user_id=10,
+            content="@gork faça o que ele pediu",
+            media_id=None,
+            quoted_message_id=None,
+            created_at=datetime(2026, 8, 16, 12, 35),
+            sender=SimpleNamespace(name="Pedro"),
+        )
+        context_quote = _format_context_quote(
+            {"image_quote": "OFFLINE_ID", "text_quote": ("!image deixe esse homem careca", "OFFLINE_ID")},
+            {},
+        )
+        request_messages = _build_group_request_messages(
+            "SYS",
+            last_message,
+            [],
+            [],
+            {60: last_message},
+            {},
+            {},
+            999,
+            addressed_to_gork=True,
+            context_quote=context_quote,
+            quoted_sender_name="João",
+        )
+        envelope = json.loads(request_messages[-1]["content"])
+        self.assertEqual(len(envelope["reply_chain"]), 1)
+        self.assertIn("[Media: image]", envelope["reply_chain"][0]["message"])
+        self.assertIn("!image deixe esse homem careca", envelope["reply_chain"][0]["message"])
+        self.assertIn("sender=João", envelope["reply_chain"][0]["message"])
 
 
 if __name__ == "__main__":
