@@ -10,6 +10,10 @@ name: CI e publicação
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   target:
     runs-on: ubuntu-24.04
@@ -137,3 +141,15 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$repository:$RELEASE_TAG"
           docker push "$repository-waha:$RELEASE_TAG"
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.target.outputs.release_tag == ''
+    needs: [target, python, javascript, waha]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Queue the Dokploy deploy
+        env:
+          DOKPLOY_WEBHOOK: ${{ secrets.DOKPLOY_WEBHOOK }}
+        run: |
+          curl -sS --fail-with-body "$DOKPLOY_WEBHOOK" -H 'X-GitHub-Event: push' --json @"$GITHUB_EVENT_PATH"
