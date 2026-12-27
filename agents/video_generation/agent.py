@@ -68,10 +68,7 @@ class _VideoSubmitError(RuntimeError):
         self.cause = cause
 
 
-def video_submit_error_message(error: Exception) -> str:
-    if not isinstance(error, OpenRouterVideoError):
-        return "Não consegui iniciar a geração do vídeo. Tente novamente."
-
+def _video_provider_error_message(error: OpenRouterVideoError) -> str | None:
     code = str(error.provider_code or "").lower()
     message = error.provider_message.lower()
     if "privacyinformation" in code or "real person" in message:
@@ -81,7 +78,7 @@ def video_submit_error_message(error: Exception) -> str:
             "referência sem rosto real ou escolha outro modelo de vídeo."
         )
     if any(term in code or term in message for term in (
-        "sensitivecontent", "content_policy", "content policy", "safety",
+        "sensitivecontent", "content_policy", "content policy", "safety", "nsfw", "moderation",
     )):
         return (
             "O modelo recusou o pedido ou uma das referências pelas regras de "
@@ -94,7 +91,7 @@ def video_submit_error_message(error: Exception) -> str:
     if error.status_code == 404:
         return "O modelo de vídeo configurado não está disponível na OpenRouter."
     if any(term in code or term in message for term in (
-        "invalidimage", "imagefetch", "download", "reference",
+        "invalidimage", "imagefetch", "download", "reference", "unsupported",
     )):
         return (
             "O provedor não conseguiu processar uma das imagens ou vídeos de "
@@ -102,10 +99,26 @@ def video_submit_error_message(error: Exception) -> str:
         )
     if error.status_code >= 500:
         return "O provedor de vídeo está indisponível no momento. Tente novamente mais tarde."
-    return (
+    return None
+
+
+def video_submit_error_message(error: Exception) -> str:
+    if not isinstance(error, OpenRouterVideoError):
+        return "Não consegui iniciar a geração do vídeo. Tente novamente."
+    return _video_provider_error_message(error) or (
         "A OpenRouter recusou os parâmetros ou o conteúdo desse vídeo. "
         "Revise o pedido e tente novamente."
     )
+
+
+def video_completion_error_message(error: Exception) -> str:
+    if isinstance(error, TimeoutError):
+        return "A geração do vídeo demorou mais do que o esperado e expirou. Tente novamente."
+    if isinstance(error, OpenRouterVideoError):
+        return _video_provider_error_message(error) or (
+            "Não consegui concluir a geração do vídeo. Tente novamente."
+        )
+    return "Não consegui concluir a geração do vídeo. Tente novamente."
 
 
 def _enabled(value: object) -> bool:
@@ -590,6 +603,7 @@ async def handle_video_command(
         group_id=db_message.group_id,
         agent_id=video_agent.id,
         model_id=model.id,
+        model_openrouter_id=model.openrouter_id,
         command_id=command.id,
         user_prompt=user_prompt,
         job=job,
@@ -615,8 +629,25 @@ async def _finish_video(**context) -> None:
             context["quoted_message_id"],
         )
     except Exception as error:
-        await logger.error("VideoGeneration", "CompletionFailed", type(error).__name__)
-        await send_message(remote_id, "Não consegui concluir a geração do vídeo. Tente novamente.")
+        detail = (
+            error.provider_message
+            if isinstance(error, OpenRouterVideoError)
+            else str(error)
+        )[:500]
+        await logger.error(
+            "VideoGeneration",
+            "CompletionFailed",
+            f"error={type(error).__name__} model={context.get('model_openrouter_id')} "
+            f"job_id={context.get('job', {}).get('id')} "
+            f"status={getattr(error, 'status_code', None)} "
+            f"provider_code={getattr(error, 'provider_code', None)} "
+            f"detail={detail}",
+        )
+        await send_message(
+            remote_id,
+            video_completion_error_message(error),
+            context.get("quoted_message_id"),
+        )
 
 
 async def _record_video_interaction(
