@@ -10,6 +10,10 @@ name: CI e publicação
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   target:
     runs-on: ubuntu-24.04
@@ -139,7 +143,6 @@ jobs:
           docker push "$repository-waha:$RELEASE_TAG"
 
   deploy:
-    # With a release tag the jobs above test the tag, while Dokploy would deploy main.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.target.outputs.release_tag == ''
     needs: [target, python, javascript, waha]
     runs-on: ubuntu-24.04
@@ -147,28 +150,6 @@ jobs:
     steps:
       - name: Queue the Dokploy deploy
         env:
-          GH_TOKEN: ${{ github.token }}
           DOKPLOY_WEBHOOK: ${{ secrets.DOKPLOY_WEBHOOK }}
-          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          if [[ -z "$DOKPLOY_WEBHOOK" ]]; then
-            echo "::error::The DOKPLOY_WEBHOOK secret is not set."
-            exit 1
-          fi
-          # Dokploy clones the tip of main, not this commit, so deploying after main moved would ship untested code.
-          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
-          if [[ "$head" != "$GITHUB_SHA" ]]; then
-            echo "::notice::Skipping the deploy: main moved to $head."
-            exit 0
-          fi
-          # Dokploy's git-provider webhook reads the branch from a GitHub-style push payload.
-          payload="$(jq -n --arg sha "$GITHUB_SHA" --arg message "$COMMIT_MESSAGE" \
-            '{ref: "refs/heads/main", head_commit: {id: $sha, message: $message}, commits: []}')"
-          response="$RUNNER_TEMP/dokploy-response.json"
-          status="$(curl -sS -o "$response" -w '%{http_code}' -X POST "$DOKPLOY_WEBHOOK" \
-            -H 'Content-Type: application/json' -H 'X-GitHub-Event: push' --data "$payload")"
-          cat "$response"; echo
-          if [[ "$status" != 200 ]]; then
-            echo "::error::Dokploy answered HTTP $status."
-            exit 1
-          fi
+          curl -sS --fail-with-body "$DOKPLOY_WEBHOOK" -H 'X-GitHub-Event: push' --json @"$GITHUB_EVENT_PATH"
