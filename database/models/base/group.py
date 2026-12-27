@@ -16,6 +16,7 @@ class Group(Base):
     description = Column(EncryptedText('group.description', False))
     profile_image_url = Column(EncryptedText('group.profile_image_url', False))
     auto_message = Column(Boolean, default=False, nullable=False)
+    reply_to_media_quote = Column(Boolean, default=False, nullable=False)
 
     inserted_at = Column(TIMESTAMP, server_default=func.now())
     updated_at = Column(TIMESTAMP, server_default=func.now(), onupdate=func.now())

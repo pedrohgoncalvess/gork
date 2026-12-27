@@ -1,5 +1,5 @@
 from security.types import EncryptedText
-from sqlalchemy import Column, func, Integer, String, text, Text, TIMESTAMP, UUID
+from sqlalchemy import Boolean, Column, func, Integer, String, text, Text, TIMESTAMP, UUID
 from sqlalchemy.orm import relationship
 
 from database.models import Base
@@ -17,6 +17,7 @@ class User(Base):
     name = Column(EncryptedText('user.name', True))
     profile_pic_path = Column(Text, nullable=True)
     last_att_profile_pic = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    reply_to_media_quote = Column(Boolean, default=False, nullable=False)
 
     inserted_at = Column(TIMESTAMP, server_default=func.now())
     updated_at = Column(TIMESTAMP, server_default=func.now(), onupdate=func.now())

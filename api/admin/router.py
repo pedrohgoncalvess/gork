@@ -17,7 +17,7 @@ from services.model_capabilities import agent_output
 from services.openrouter_catalog import get_available_openrouter_ids, search_openrouter_models
 from api.admin.auth import COOKIE_NAME, SESSION_SECONDS, create_session, csrf_token, password, require_admin
 from api.admin.schemas import (AgentInput, BlacklistInput, CommandInput, GroupInput, GroupSettings,
-                               Login, OverrideInput, PairingCode, UserInput, WhitelistInput)
+                               Login, OverrideInput, PairingCode, UserInput, UserSettings, WhitelistInput)
 from database.models.base import BlackList, Group, User, WhiteList
 from database.models.manager import Agent, DisabledCommand, Model, ModelConversation
 from database.operations.base import GroupRepository, UserRepository
@@ -176,8 +176,21 @@ async def whitelist(kind: Literal["user", "group"], identifier: int, data: White
 async def group_settings(identifier: int, data: GroupSettings, db=Depends(get_db)):
     item = await store.get_entity(db, Group, identifier, lock=True)
     item.auto_message = data.auto_message
+    if data.reply_to_media_quote is not None:
+        item.reply_to_media_quote = data.reply_to_media_quote
     await db.commit()
-    return {"auto_message": item.auto_message}
+    return {
+        "auto_message": item.auto_message,
+        "reply_to_media_quote": item.reply_to_media_quote,
+    }
+
+
+@api.patch("/users/{identifier}")
+async def user_settings(identifier: int, data: UserSettings, db=Depends(get_db)):
+    item = await store.get_entity(db, User, identifier, lock=True)
+    item.reply_to_media_quote = data.reply_to_media_quote
+    await db.commit()
+    return {"reply_to_media_quote": item.reply_to_media_quote}
 
 
 @api.get("/blacklist")

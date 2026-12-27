@@ -7,7 +7,16 @@ from api.routes.webhook.waha.handles.core import get_explicit_command_feature, i
 from api.routes.webhook.waha.processors.common import process_commands
 from database.operations.base import UserRepository, WhiteListRepository
 from database.operations.content import MessageRepository
-from services import save_image_if_new, save_media_if_new, save_profile_pic, save_video_if_new, verifiy_media
+from services import (
+    QUOTED_MEDIA_COMMANDS,
+    is_quoted_media,
+    save_image_if_new,
+    save_media_if_new,
+    save_profile_pic,
+    save_video_if_new,
+    verifiy_media,
+)
+from utils import get_instance_number
 
 
 async def process_private_message(
@@ -110,7 +119,21 @@ async def process_private_message(
     if not is_whitelisted:
         return
 
-    if ("audio_message" in context and get_explicit_command_feature(conversation) != "tag"
+    explicit_command = get_explicit_command_feature(conversation)
+    if (
+        not getattr(user, "reply_to_media_quote", False)
+        and is_quoted_media(context, quoted_message)
+        and quoted_message is not None
+    ):
+        user_gork = await user_repo.find_by_phone(await get_instance_number())
+        if (
+            user_gork
+            and quoted_message.user_id == user_gork.id
+            and explicit_command not in QUOTED_MEDIA_COMMANDS
+        ):
+            return
+
+    if ("audio_message" in context and explicit_command != "tag"
             and media and media.type == "audio" and media.description):
         conversation = media.description
         db_message = await message_repo.update(db_message.id, {
