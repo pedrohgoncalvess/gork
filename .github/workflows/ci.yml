@@ -150,17 +150,27 @@ jobs:
       - name: Queue the Dokploy deploy
         env:
           GH_TOKEN: ${{ github.token }}
-          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
-          DOKPLOY_TOKEN: ${{ secrets.DOKPLOY_TOKEN }}
-          DOKPLOY_COMPOSE_ID: ${{ secrets.DOKPLOY_COMPOSE_ID }}
+          DOKPLOY_WEBHOOK: ${{ secrets.DOKPLOY_WEBHOOK }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
+          if [[ -z "$DOKPLOY_WEBHOOK" ]]; then
+            echo "::error::The DOKPLOY_WEBHOOK secret is not set."
+            exit 1
+          fi
           # Dokploy clones the tip of main, not this commit, so deploying after main moved would ship untested code.
           head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           if [[ "$head" != "$GITHUB_SHA" ]]; then
             echo "::notice::main moved to $head; its own run deploys it."
             exit 0
           fi
-          curl --fail-with-body -sS -X POST "${DOKPLOY_URL%/}/api/compose.deploy" \
-            -H "x-api-key: $DOKPLOY_TOKEN" \
-            -H 'Content-Type: application/json' \
-            -d "{\"composeId\":\"$DOKPLOY_COMPOSE_ID\"}"
+          # Dokploy's git-provider webhook reads the branch from a GitHub-style push payload.
+          payload="$(jq -n --arg sha "$GITHUB_SHA" --arg message "$COMMIT_MESSAGE" \
+            '{ref: "refs/heads/main", head_commit: {id: $sha, message: $message}, commits: []}')"
+          response="$RUNNER_TEMP/dokploy-response.json"
+          status="$(curl -sS -o "$response" -w '%{http_code}' -X POST "$DOKPLOY_WEBHOOK" \
+            -H 'Content-Type: application/json' -H 'X-GitHub-Event: push' --data "$payload")"
+          cat "$response"; echo
+          if [[ "$status" != 200 ]]; then
+            echo "::error::Dokploy answered HTTP $status."
+            exit 1
+          fi
