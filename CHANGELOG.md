@@ -2,6 +2,12 @@
 
 Este documento reúne as notas de cada versão do Gork. O formato está no [guia de versões](docs/releases.md).
 
+## [0.6.1] - 2026-12-27
+
+### Corrigido
+
+- Falhas assíncronas durante a geração de vídeo na OpenRouter agora registram o código e o detalhe do erro devolvido pelo provedor (com modelo e `job_id`, sem incluir o prompt) e respondem no WhatsApp citando a mensagem original com um motivo mais claro (segurança, privacidade, mídia de referência ou timeout).
+
 ## [0.6.0] - 2026-12-26
 
 ### Adicionado

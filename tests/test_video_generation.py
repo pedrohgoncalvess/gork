@@ -10,6 +10,7 @@ from PIL import Image
 
 from agents.video_generation.agent import (
     VideoRequestError,
+    _finish_video,
     _quoted_media_reference,
     _reference_images,
     _replace_user_references,
@@ -17,9 +18,10 @@ from agents.video_generation.agent import (
     handle_video_command,
     normalize_quality,
     resolve_video_options,
+    video_completion_error_message,
     video_submit_error_message,
 )
-from external.openrouter import OpenRouterVideoError, submit_video
+from external.openrouter import OpenRouterVideoError, submit_video, wait_for_video
 from services.media_tags import MediaTagBusy
 
 
@@ -471,6 +473,58 @@ class VideoErrorMessageTests(unittest.TestCase):
         message = video_submit_error_message(OpenRouterVideoError(429, "rate limited"))
 
         self.assertIn("Aguarde", message)
+
+    def test_completion_error_maps_timeout_and_provider_safety(self):
+        self.assertIn("expirou", video_completion_error_message(TimeoutError("timed out")))
+        safety = OpenRouterVideoError(0, "Content policy violation detected", "content_policy")
+        self.assertIn("regras de segurança", video_completion_error_message(safety))
+        self.assertIn("Não consegui concluir", video_completion_error_message(RuntimeError("boom")))
+
+
+class VideoCompletionLoggingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_wait_for_video_logs_and_raises_openrouter_video_error_on_failed_job(self):
+        failed_job = {
+            "id": "job-42",
+            "status": "failed",
+            "error": {"code": "content_policy", "message": "Rejected by safety filter"},
+        }
+        with patch("external.openrouter.openrouter_logger.error", new=AsyncMock()) as log_error:
+            with self.assertRaises(OpenRouterVideoError) as raised:
+                await wait_for_video(failed_job, poll_interval=0, max_attempts=1)
+
+        self.assertEqual(raised.exception.provider_code, "content_policy")
+        self.assertIn("Rejected by safety filter", raised.exception.provider_message)
+        log_error.assert_awaited_once()
+        self.assertEqual(log_error.await_args.args[1], "VideoJob_failed")
+        self.assertIn("job-42", log_error.await_args.args[2])
+        self.assertIn("Rejected by safety filter", log_error.await_args.args[2])
+
+    async def test_finish_video_logs_provider_detail_without_prompt_and_quotes_user(self):
+        err = OpenRouterVideoError(0, "Image download failed from URL", "imagefetch")
+        with (
+            patch("agents.video_generation.agent.wait_for_video", new=AsyncMock(side_effect=err)),
+            patch("agents.video_generation.agent.logger.error", new=AsyncMock()) as log_error,
+            patch("agents.video_generation.agent.send_message", new=AsyncMock()) as send,
+        ):
+            await _finish_video(
+                remote_id="chat-1",
+                quoted_message_id="msg-1",
+                model_openrouter_id="alibaba/wan-3.0",
+                user_prompt="secret user prompt",
+                job={"id": "job-99"},
+            )
+
+        log_error.assert_awaited_once()
+        detail = log_error.await_args.args[2]
+        self.assertIn("alibaba/wan-3.0", detail)
+        self.assertIn("job-99", detail)
+        self.assertIn("imagefetch", detail)
+        self.assertIn("Image download failed from URL", detail)
+        self.assertNotIn("secret user prompt", detail)
+        send.assert_awaited_once()
+        self.assertEqual(send.await_args.args[0], "chat-1")
+        self.assertIn("referência", send.await_args.args[1])
+        self.assertEqual(send.await_args.args[2], "msg-1")
 
 
 if __name__ == "__main__":

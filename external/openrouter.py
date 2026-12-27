@@ -30,16 +30,16 @@ class OpenRouterVideoError(RuntimeError):
         )
 
 
-def _video_error_details(response: httpx.Response) -> tuple[str | None, str]:
-    try:
-        payload = response.json()
-    except ValueError:
-        return None, response.text[:2000]
-
-    error = payload.get("error") if isinstance(payload, dict) else None
-    code = error.get("code") if isinstance(error, dict) else None
-    message = error.get("message") if isinstance(error, dict) else None
-    message = str(message or response.text[:2000])
+def _parse_video_error(error: object, fallback: str) -> tuple[str | None, str]:
+    if isinstance(error, dict):
+        code = error.get("code")
+        message = str(error.get("message") or fallback)
+    elif error:
+        code = None
+        message = str(error)
+    else:
+        code = None
+        message = fallback
 
     # Providers sometimes serialize their own JSON error inside OpenRouter's
     # message, prefixed by e.g. "HTTP 400: ". Recover its stable error code.
@@ -55,6 +55,16 @@ def _video_error_details(response: httpx.Response) -> tuple[str | None, str]:
             pass
 
     return str(code) if code is not None else None, message[:2000]
+
+
+def _video_error_details(response: httpx.Response) -> tuple[str | None, str]:
+    try:
+        payload = response.json()
+    except ValueError:
+        return None, response.text[:2000]
+
+    error = payload.get("error") if isinstance(payload, dict) else None
+    return _parse_video_error(error, response.text[:2000])
 
 
 def _video_payload_for_log(payload: dict) -> dict:
@@ -156,7 +166,18 @@ async def wait_for_video(
             if status == "completed":
                 return current
             if status in {"failed", "cancelled", "expired"}:
-                raise RuntimeError(current.get("error") or f"Video job ended as {status}")
+                provider_code, provider_message = _parse_video_error(
+                    current.get("error"),
+                    f"Video job ended as {status}",
+                )
+                job_id = current.get("id") or job.get("id")
+                await openrouter_logger.error(
+                    "OpenRouter",
+                    f"VideoJob_{status}",
+                    f"Job: {job_id}. Provider code: {provider_code or 'unknown'}. "
+                    f"Detail: {provider_message}",
+                )
+                raise OpenRouterVideoError(0, provider_message, provider_code)
 
             await asyncio.sleep(poll_interval)
             polling_url = current.get("polling_url")
