@@ -9,8 +9,10 @@ from unittest.mock import AsyncMock, Mock, patch
 from PIL import Image
 
 from agents.video_generation.agent import (
+    MIN_REFERENCE_IMAGE_DIMENSION,
     VideoRequestError,
     _finish_video,
+    _prepare_reference_image,
     _quoted_media_reference,
     _reference_images,
     _replace_user_references,
@@ -204,7 +206,7 @@ class VideoReferenceUploadTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tagged_image_is_uploaded_as_image_reference(self):
         buffer = BytesIO()
-        Image.new("RGB", (2, 2), "green").save(buffer, format="PNG")
+        Image.new("RGB", (320, 320), "green").save(buffer, format="PNG")
         tagged_message = SimpleNamespace(media_id=9, message_id="tagged-image")
         media = SimpleNamespace(
             type="image",
@@ -263,6 +265,29 @@ class VideoReferenceUploadTests(unittest.IsolatedAsyncioTestCase):
             "tagged-video-reference.mp4",
             "video/mp4",
         )
+
+    def test_small_reference_image_is_upscaled_proportionally(self):
+        square = BytesIO()
+        Image.new("RGB", (225, 225), "red").save(square, format="JPEG")
+        resized_bytes, ext, mime = _prepare_reference_image(square.getvalue(), error_message="bad")
+        self.assertEqual((ext, mime), ("jpg", "image/jpeg"))
+        with Image.open(BytesIO(resized_bytes)) as img:
+            self.assertEqual(img.size, (MIN_REFERENCE_IMAGE_DIMENSION, MIN_REFERENCE_IMAGE_DIMENSION))
+
+        portrait = BytesIO()
+        Image.new("RGBA", (200, 400), (0, 128, 255, 255)).save(portrait, format="PNG")
+        resized_bytes, ext, mime = _prepare_reference_image(portrait.getvalue(), error_message="bad")
+        self.assertEqual((ext, mime), ("png", "image/png"))
+        with Image.open(BytesIO(resized_bytes)) as img:
+            self.assertEqual(img.size, (MIN_REFERENCE_IMAGE_DIMENSION, MIN_REFERENCE_IMAGE_DIMENSION * 2))
+
+    def test_large_reference_image_is_not_reencoded(self):
+        large = BytesIO()
+        Image.new("RGB", (400, 400), "blue").save(large, format="PNG")
+        original = large.getvalue()
+        result_bytes, ext, mime = _prepare_reference_image(original, error_message="bad")
+        self.assertEqual((ext, mime), ("png", "image/png"))
+        self.assertEqual(result_bytes, original)
 
 
 class VideoTaggedCommandTests(unittest.IsolatedAsyncioTestCase):
