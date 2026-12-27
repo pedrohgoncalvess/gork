@@ -2,6 +2,7 @@ import asyncio
 
 import base64
 import binascii
+from contextlib import nullcontext
 import json
 import re
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.agent_settings import prompt_disabled
+from services.media_tags import MediaTagBusy, pending_media_tag_any
 from database import PgConnection
 from database.models.content import Message
 from database.operations.content import MediaRepository, MessageRepository
@@ -54,6 +56,16 @@ class VideoOptions:
 
 class VideoRequestError(ValueError):
     pass
+
+
+class _ReferenceLoadError(RuntimeError):
+    pass
+
+
+class _VideoSubmitError(RuntimeError):
+    def __init__(self, cause: Exception):
+        super().__init__(str(cause))
+        self.cause = cause
 
 
 def video_submit_error_message(error: Exception) -> str:
@@ -247,6 +259,56 @@ def _quoted_media_kind(media) -> str | None:
     return None
 
 
+async def _upload_media_reference(
+    media_base64: str,
+    kind: str,
+    filename: str,
+    *,
+    filename_prefix: str,
+    label: str,
+) -> tuple[dict, str]:
+    try:
+        media_bytes = base64.b64decode(media_base64, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise VideoRequestError(f"A mídia {label} está corrompida.") from error
+    if not media_bytes or len(media_bytes) > MAX_REFERENCE_BYTES:
+        raise VideoRequestError(f"A mídia {label} está vazia ou ultrapassa 95 MB.")
+
+    if kind == "image":
+        try:
+            with Image.open(BytesIO(media_bytes)) as image:
+                image_format = str(image.format or "JPEG").upper()
+        except Exception as error:
+            raise VideoRequestError(f"A imagem {label} está corrompida.") from error
+        extension, mime_type = {
+            "PNG": ("png", "image/png"),
+            "WEBP": ("webp", "image/webp"),
+        }.get(image_format, ("jpg", "image/jpeg"))
+        reference_type = "image_url"
+    else:
+        lower_name = filename.lower()
+        if lower_name.endswith(".webm"):
+            extension, mime_type = "webm", "video/webm"
+        elif lower_name.endswith(".mov"):
+            extension, mime_type = "mov", "video/quicktime"
+        else:
+            extension, mime_type = "mp4", "video/mp4"
+        reference_type = "video_url"
+
+    media_url = await upload_temporary_file(
+        media_bytes,
+        f"{filename_prefix}.{extension}",
+        mime_type,
+    )
+    return (
+        {
+            "type": reference_type,
+            reference_type: {"url": media_url},
+        },
+        kind,
+    )
+
+
 async def _quoted_media_reference(
     db_message: Message,
     db: AsyncSession,
@@ -279,45 +341,53 @@ async def _quoted_media_reference(
     if not media_base64:
         raise VideoRequestError("Não consegui carregar a mídia citada.")
 
-    try:
-        media_bytes = base64.b64decode(media_base64, validate=True)
-    except (binascii.Error, ValueError) as error:
-        raise VideoRequestError("A mídia citada está corrompida.") from error
-    if not media_bytes or len(media_bytes) > MAX_REFERENCE_BYTES:
-        raise VideoRequestError("A mídia citada está vazia ou ultrapassa 95 MB.")
-
-    if kind == "image":
-        try:
-            with Image.open(BytesIO(media_bytes)) as image:
-                image_format = str(image.format or "JPEG").upper()
-        except Exception as error:
-            raise VideoRequestError("A imagem citada está corrompida.") from error
-        extension, mime_type = {
-            "PNG": ("png", "image/png"),
-            "WEBP": ("webp", "image/webp"),
-        }.get(image_format, ("jpg", "image/jpeg"))
-        reference_type = "image_url"
-    else:
-        filename = str(media.name or "").lower()
-        if filename.endswith(".webm"):
-            extension, mime_type = "webm", "video/webm"
-        elif filename.endswith(".mov"):
-            extension, mime_type = "mov", "video/quicktime"
-        else:
-            extension, mime_type = "mp4", "video/mp4"
-        reference_type = "video_url"
-
-    media_url = await upload_temporary_file(
-        media_bytes,
-        f"quoted-video-reference.{extension}",
-        mime_type,
-    )
-    return (
-        {
-            "type": reference_type,
-            reference_type: {"url": media_url},
-        },
+    return await _upload_media_reference(
+        media_base64,
         kind,
+        str(media.name or ""),
+        filename_prefix="quoted-video-reference",
+        label="citada",
+    )
+
+
+async def _tagged_media_reference(
+    source_message_id: str,
+    tag_kind: str,
+    db: AsyncSession,
+) -> tuple[dict, str] | None:
+    tagged_message = await MessageRepository(db).find_by_message_id(source_message_id)
+    media = None
+    if tagged_message and tagged_message.media_id:
+        media = await MediaRepository(db).find_by_id(tagged_message.media_id)
+
+    kind = (_quoted_media_kind(media) if media else None) or tag_kind
+    if kind not in {"image", "video"}:
+        return None
+
+    media_base64 = None
+    filename = str(media.name or "") if media else ""
+    if media:
+        try:
+            client = S3Client()
+            await client.connect()
+            media_base64 = await client.get_image_base64(media.bucket, media.path)
+        except Exception:
+            media_base64 = None
+    if not media_base64:
+        downloaded = await download_media(source_message_id)
+        if downloaded:
+            media_base64 = downloaded[0]
+            if not filename and len(downloaded) > 1 and downloaded[1]:
+                filename = str(downloaded[1])
+    if not media_base64:
+        raise VideoRequestError("Não consegui carregar a mídia marcada.")
+
+    return await _upload_media_reference(
+        media_base64,
+        kind,
+        filename,
+        filename_prefix="tagged-video-reference",
+        label="marcada",
     )
 
 
@@ -382,14 +452,6 @@ async def handle_video_command(
         gork_user = await UserRepository(db).find_by_phone_or_id((await get_instance_number()))
         if gork_user:
             mentions = [user for user in mentions if user.id != gork_user.id]
-        references = await _reference_images(mentions)
-        chained_reference = None
-        if source_image_bytes is not None:
-            chained_reference = await _image_bytes_reference(source_image_bytes)
-            references.append(chained_reference)
-        quoted_reference = None if chained_reference else await _quoted_media_reference(db_message, db)
-        if quoted_reference:
-            references.append(quoted_reference[0])
     except VideoRequestError as error:
         await send_message(remote_id, str(error), db_message.message_id)
         return
@@ -411,52 +473,107 @@ async def handle_video_command(
         await send_message(remote_id, "Descreva o vídeo que você quer gerar.", db_message.message_id)
         return
 
-    manifest_entries = [
-        f"Reference [{index}] identifies {user.name or 'Usuário'}"
-        for index, user in enumerate(mentions, start=1)
-    ]
-    if chained_reference:
-        chained_index = len(manifest_entries) + 1
-        manifest_entries.append(
-            f"Reference [{chained_index}] is the image generated in the previous step"
+    tag_context = (
+        nullcontext(None)
+        if source_image_bytes is not None
+        else pending_media_tag_any(
+            user_id,
+            ("image", "video"),
+            busy_message="Sua mídia marcada já está sendo usada em outro vídeo.",
         )
-    if quoted_reference:
-        quoted_index = len(manifest_entries) + 1
-        manifest_entries.append(
-            f"Reference [{quoted_index}] is the {quoted_reference[1]} quoted by the user"
-        )
-    manifest = ", ".join(manifest_entries) or "No references were provided."
-    payload = {
-        "model": model.openrouter_id,
-        "prompt": (
-            f"{video_agent.prompt.strip()}\n\n"
-            f"REFERENCE MANIFEST:\n{manifest}\n\n"
-            f"USER REQUEST:\n{user_prompt}"
-        ),
-        "duration": options.duration,
-        "resolution": options.resolution,
-        "aspect_ratio": options.aspect_ratio,
-        "generate_audio": options.generate_audio,
-    }
-    if prompt_disabled(video_agent):
-        payload["prompt"] = user_prompt
-    if references:
-        payload["input_references"] = references
+    )
 
     try:
-        command = await CommandRepository(Command, db).create_command(
-            "video", user_id, db_message.group_id
-        )
-        job = await submit_video(payload)
-    except Exception as error:
-        await logger.error(
-            "VideoGeneration", "SubmitFailed",
-            f"error={type(error).__name__} status={getattr(error, 'status_code', None)} "
-            f"provider_code={getattr(error, 'provider_code', None)}",
-        )
+        async with tag_context as tagged:
+            try:
+                references = await _reference_images(mentions)
+                chained_reference = None
+                if source_image_bytes is not None:
+                    chained_reference = await _image_bytes_reference(source_image_bytes)
+                    references.append(chained_reference)
+                quoted_reference = None if chained_reference else await _quoted_media_reference(db_message, db)
+                if quoted_reference:
+                    references.append(quoted_reference[0])
+                tagged_reference = None
+                if tagged is not None:
+                    tagged_source_id, tagged_kind = tagged
+                    quoted_external_id = None
+                    if quoted_reference and db_message.quoted_message_id:
+                        quoted_msg = await MessageRepository(db).find_by_id(db_message.quoted_message_id)
+                        quoted_external_id = quoted_msg.message_id if quoted_msg else None
+                    if tagged_source_id != quoted_external_id:
+                        tagged_reference = await _tagged_media_reference(tagged_source_id, tagged_kind, db)
+                        if tagged_reference:
+                            references.append(tagged_reference[0])
+            except VideoRequestError:
+                raise
+            except Exception as error:
+                await logger.error("VideoGeneration", "ReferenceLoadFailed", str(error))
+                raise _ReferenceLoadError() from error
+
+            manifest_entries = [
+                f"Reference [{index}] identifies {user.name or 'Usuário'}"
+                for index, user in enumerate(mentions, start=1)
+            ]
+            if chained_reference:
+                chained_index = len(manifest_entries) + 1
+                manifest_entries.append(
+                    f"Reference [{chained_index}] is the image generated in the previous step"
+                )
+            if quoted_reference:
+                quoted_index = len(manifest_entries) + 1
+                manifest_entries.append(
+                    f"Reference [{quoted_index}] is the {quoted_reference[1]} quoted by the user"
+                )
+            if tagged_reference:
+                tagged_index = len(manifest_entries) + 1
+                manifest_entries.append(
+                    f"Reference [{tagged_index}] is the {tagged_reference[1]} tagged by the user"
+                )
+            manifest = ", ".join(manifest_entries) or "No references were provided."
+            payload = {
+                "model": model.openrouter_id,
+                "prompt": (
+                    f"{video_agent.prompt.strip()}\n\n"
+                    f"REFERENCE MANIFEST:\n{manifest}\n\n"
+                    f"USER REQUEST:\n{user_prompt}"
+                ),
+                "duration": options.duration,
+                "resolution": options.resolution,
+                "aspect_ratio": options.aspect_ratio,
+                "generate_audio": options.generate_audio,
+            }
+            if prompt_disabled(video_agent):
+                payload["prompt"] = user_prompt
+            if references:
+                payload["input_references"] = references
+
+            try:
+                command = await CommandRepository(Command, db).create_command(
+                    "video", user_id, db_message.group_id
+                )
+                job = await submit_video(payload)
+            except Exception as error:
+                await logger.error(
+                    "VideoGeneration", "SubmitFailed",
+                    f"error={type(error).__name__} status={getattr(error, 'status_code', None)} "
+                    f"provider_code={getattr(error, 'provider_code', None)}",
+                )
+                raise _VideoSubmitError(error) from error
+    except (VideoRequestError, MediaTagBusy) as error:
+        await send_message(remote_id, str(error), db_message.message_id)
+        return
+    except _ReferenceLoadError:
         await send_message(
             remote_id,
-            video_submit_error_message(error),
+            "Não consegui carregar as mídias de referência. Tente novamente.",
+            db_message.message_id,
+        )
+        return
+    except _VideoSubmitError as error:
+        await send_message(
+            remote_id,
+            video_submit_error_message(error.cause),
             db_message.message_id,
         )
         return

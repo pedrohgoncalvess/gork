@@ -2,6 +2,13 @@
 
 Este documento reúne as notas de cada versão do Gork. O formato está no [guia de versões](docs/releases.md).
 
+## [0.6.0] - 2026-12-26
+
+### Adicionado
+
+- O comando `!tag` agora aceita imagens e vídeos (anexados ou citados) para uso como referência no próximo `!video` (ou pedido de vídeo em texto), seguindo o mesmo comportamento por usuário de última marcação do `!tag` com áudio: consumo após o envio bem-sucedido, liberação em caso de falha e proteção contra uso concorrente.
+- O comando `!model` passa a exibir o modelo de vídeo (`video-generation`) em uso na conversa, junto dos modelos de texto, áudio e imagem.
+
 ## [0.5.0] - 2026-12-26
 
 ### Adicionado
