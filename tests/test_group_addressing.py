@@ -124,6 +124,17 @@ class GroupAddressingTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(envelope["addressed_to_you"], False)
 
+    async def test_reply_to_gork_video_or_sticker_is_not_addressed(self):
+        gork = SimpleNamespace(id=1, name="Gork")
+        for media_type in ("video", "sticker", "audio", "document"):
+            with self.subTest(media_type=media_type):
+                quoted = _message(5, gork, "", media_id=51)
+                current = _message(10, self.participant, "kkkkk muito bom", quoted_id=quoted.id)
+                envelope = await self._envelope(
+                    current, stored=[quoted], media=[SimpleNamespace(id=51, type=media_type, description=None)],
+                )
+                self.assertIs(envelope["addressed_to_you"], False)
+
     async def test_ordinary_auto_message_turn_is_not_addressed(self):
         history = [_message(8, self.participant, "olha esse vídeo")]
         current = _message(10, self.participant, "kkkkk")

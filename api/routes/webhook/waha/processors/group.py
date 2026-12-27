@@ -15,7 +15,9 @@ from external.waha import get_group_info, send_message
 from log import logger
 from services import (
     BLACK_LIST_MESSAGE,
+    QUOTED_MEDIA_COMMANDS,
     is_feature_blocked,
+    is_quoted_media,
     log_blocked_request,
     mentions_gork,
     replies_to_gork,
@@ -173,22 +175,29 @@ async def process_group_message(
         context_message.get("mentions", []), (instance_number, user_gork.src_id if user_gork else None)
     )
 
-    is_quoted_image = bool(context_message.get("image_quote"))
-    if not is_quoted_image and quoted_message and quoted_message.media_id:
-        media_repo = MediaRepository(db)
-        quoted_media = await media_repo.find_by_id(quoted_message.media_id)
-        if quoted_media and quoted_media.type == "image":
-            is_quoted_image = True
+    quoted_is_media = is_quoted_media(context_message, quoted_message)
+    allow_media_quote = bool(getattr(group, "reply_to_media_quote", False))
+    is_reply_to_gork_media = bool(
+        quoted_is_media and quoted_message and user_gork and quoted_message.user_id == user_gork.id
+    )
+    is_reply_to_gork = replies_to_gork(
+        quoted_message,
+        user_gork.id if user_gork else None,
+        quoted_is_media,
+        allow_media_quote=allow_media_quote,
+    )
 
-    is_reply_to_gork = replies_to_gork(quoted_message, user_gork.id if user_gork else None, is_quoted_image)
+    explicit_command = get_explicit_command_feature(conversation)
+    is_media_command_on_gork_media = bool(
+        is_reply_to_gork_media and explicit_command in QUOTED_MEDIA_COMMANDS
+    )
+    is_addressed = is_mention or is_reply_to_gork or is_media_command_on_gork_media
 
-    requested_feature = get_explicit_command_feature(conversation)
-
-    if is_mention or is_reply_to_gork or requested_feature:
+    if is_addressed:
         if group.auto_message:
             await clear_group_message_buffer(group.id)
 
-    if not is_mention and not is_reply_to_gork and not requested_feature:
+    if not is_addressed:
         if group.auto_message:
             await buffer_group_message(
                 group_id=group.id,
@@ -198,7 +207,7 @@ async def process_group_message(
             )
         return
 
-    requested_feature = requested_feature or "interaction"
+    requested_feature = explicit_command or "interaction"
     if await is_feature_blocked(
         db,
         user.id,

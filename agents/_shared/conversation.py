@@ -324,9 +324,18 @@ async def conversation_agent(
     if group_id is not None:
         quoted = messages_rel.get(last_message.quoted_message_id)
         quoted_media = media_by_id.get(quoted.media_id) if quoted and quoted.media_id else None
+        quoted_is_media = bool(quoted_media or (quoted and quoted.media_id))
+        allow_media_quote = False
+        if quoted_is_media and quoted and quoted.user_id == user_gork.id and hasattr(db, "get"):
+            import inspect
+            from database.models.base import Group
+            group_record = db.get(Group, group_id)
+            if inspect.isawaitable(group_record):
+                group_record = await group_record
+            allow_media_quote = getattr(group_record, "reply_to_media_quote", False) is True
         addressed_to_gork = (
             mentions_gork(MENTION_PATTERN.findall(last_message.content or ""), (instance_number, user_gork.src_id))
-            or replies_to_gork(quoted, user_gork.id, bool(quoted_media and quoted_media.type == "image"))
+            or replies_to_gork(quoted, user_gork.id, quoted_is_media, allow_media_quote=allow_media_quote)
         )
 
     # Exclude last_message from system prompt conversation history to prevent duplication

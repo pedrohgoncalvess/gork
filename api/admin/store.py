@@ -48,9 +48,9 @@ async def directory(db, kind: str, q: str, offset: int, limit: int) -> dict:
     columns = [model.id, model.name, model.src_id, allowed.label("allowed"), admin.label("is_admin")]
     if kind == "user":
         blocked = select(func.count(BlackList.id)).where(BlackList.user_id == User.id, BlackList.deleted_at.is_(None)).correlate(User).scalar_subquery() > 0
-        columns += [User.phone_number, blocked.label("blocked")]
+        columns += [User.phone_number, blocked.label("blocked"), User.reply_to_media_quote]
     else:
-        columns += [Group.auto_message]
+        columns += [Group.auto_message, Group.reply_to_media_quote]
     if not q:
         total = await db.scalar(select(func.count()).select_from(model))
         result = await db.execute(select(*columns).order_by(model.id).offset(offset).limit(limit))

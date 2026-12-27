@@ -311,6 +311,26 @@ class AdminStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(compiled.params["response_format"],"schema")
         db.commit.assert_awaited_once()
 
+    async def test_group_and_user_reply_to_media_quote_endpoints_persist_setting(self):
+        from api.admin.router import group_settings, user_settings
+        from api.admin.schemas import GroupSettings, UserSettings
+
+        group = SimpleNamespace(id=2, auto_message=False, reply_to_media_quote=False)
+        user = SimpleNamespace(id=5, reply_to_media_quote=False)
+        db = SimpleNamespace(commit=AsyncMock())
+
+        with patch("api.admin.store.get_entity", new=AsyncMock(return_value=group)):
+            res = await group_settings(2, GroupSettings(auto_message=True, reply_to_media_quote=True), db)
+        self.assertEqual(res, {"auto_message": True, "reply_to_media_quote": True})
+        self.assertTrue(group.auto_message)
+        self.assertTrue(group.reply_to_media_quote)
+
+        with patch("api.admin.store.get_entity", new=AsyncMock(return_value=user)):
+            res = await user_settings(5, UserSettings(reply_to_media_quote=True), db)
+        self.assertEqual(res, {"reply_to_media_quote": True})
+        self.assertTrue(user.reply_to_media_quote)
+        self.assertEqual(db.commit.await_count, 2)
+
     async def test_remove_override_cannot_resurrect_older_rows_or_affect_other_scopes(self):
         item=SimpleNamespace(agent_id=2,user_id=4,group_id=None)
         db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())

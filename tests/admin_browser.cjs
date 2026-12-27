@@ -45,7 +45,8 @@ const path = require("node:path");
     if(endpoint==="/connection/code"){assert.equal(data.phone_number,"5511999999999");return send({code:"ABCD-1234"});}
     if(endpoint.startsWith("/directory/")){let items=endpoint.endsWith("user")?users:groups;const q=(url.searchParams.get("q")||"").toLowerCase();items=items.filter(item=>JSON.stringify(item).toLowerCase().includes(q));return send({items,total:items.length,offset:0,limit:30});}
     if(endpoint.startsWith("/whitelist/")){const [, ,kind,id]=endpoint.split("/");Object.assign((kind==="user"?users:groups).find(item=>item.id===Number(id)),data);return send(data);}
-    if(endpoint==="/users"){users.push({id:users.length+1,src_id:data.lid||data.phone_number,...data,allowed:false,is_admin:false});return send({id:users.length},201);}
+    if(endpoint==="/users"){users.push({id:users.length+1,src_id:data.lid||data.phone_number,...data,allowed:false,is_admin:false,reply_to_media_quote:false});return send({id:users.length},201);}
+    if(endpoint.startsWith("/users/")){Object.assign(users.find(item=>item.id===Number(endpoint.split("/")[2])),data);return send(data);}
     if(endpoint==="/groups/sync")return send({imported:2});
     if(endpoint==="/groups"){groups.push({id:groups.length+1,...data,src_id:data.group_jid,allowed:false,is_admin:false,auto_message:false});return send({id:groups.length},201);}
     if(endpoint.startsWith("/groups/")){Object.assign(groups.find(item=>item.id===Number(endpoint.split("/")[2])),data);return send(data);}

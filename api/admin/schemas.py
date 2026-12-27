@@ -72,6 +72,11 @@ class WhitelistInput(Input):
 
 class GroupSettings(Input):
     auto_message: bool
+    reply_to_media_quote: bool | None = None
+
+
+class UserSettings(Input):
+    reply_to_media_quote: bool
 
 
 class BlacklistInput(Input):

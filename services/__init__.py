@@ -1,7 +1,9 @@
 from services.manage_interaction import manage_interaction
 from services.message_context import (
+    QUOTED_MEDIA_COMMANDS,
     _has_me_mention,
     get_mentions_from_content,
+    is_quoted_media,
     mentions_gork,
     replies_to_gork,
     verifiy_media,

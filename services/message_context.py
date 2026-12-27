@@ -18,10 +18,43 @@ def mentions_gork(mentions: Iterable[str], gork_ids: Iterable[str | None]) -> bo
     return not {gork_id for gork_id in gork_ids if gork_id}.isdisjoint(mentions)
 
 
-def replies_to_gork(quoted_message, gork_user_id: int | None, quoted_is_image: bool) -> bool:
-    # Quoting Gork's image is an image request, not a conversation turn.
-    return bool(quoted_message and gork_user_id
-                and quoted_message.user_id == gork_user_id and not quoted_is_image)
+QUOTED_MEDIA_COMMANDS = frozenset({
+    "sticker",
+    "image",
+    "video",
+    "describe",
+    "deactivate",
+    "tag",
+    "transcribe",
+    "favorite",
+})
+
+
+def is_quoted_media(context_message: dict | None, quoted_message) -> bool:
+    ctx = context_message or {}
+    return bool(
+        ctx.get("image_quote")
+        or ctx.get("video_quote")
+        or ctx.get("sticker_quote")
+        or ctx.get("audio_quote")
+        or (quoted_message and quoted_message.media_id)
+    )
+
+
+def replies_to_gork(
+    quoted_message,
+    gork_user_id: int | None,
+    quoted_is_media: bool,
+    *,
+    allow_media_quote: bool = False,
+) -> bool:
+    # Quoting Gork's media is not a conversation turn unless explicitly enabled.
+    return bool(
+        quoted_message
+        and gork_user_id
+        and quoted_message.user_id == gork_user_id
+        and (allow_media_quote or not quoted_is_media)
+    )
 
 
 def verifiy_media(body: dict) -> dict[str, str]:
