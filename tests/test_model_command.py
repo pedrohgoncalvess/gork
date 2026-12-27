@@ -11,9 +11,14 @@ class ModelCommandTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(group_id=group_id):
                 agents = {
                     name: SimpleNamespace(id=index, name=name)
-                    for index, name in enumerate((conversation_agent, "audio-generation", "modify-image"), 1)
+                    for index, name in enumerate(
+                        (conversation_agent, "audio-generation", "modify-image", "video-generation"), 1
+                    )
                 }
-                models = [SimpleNamespace(name=name) for name in ("Scoped text", "Scoped audio", "Scoped image")]
+                models = [
+                    SimpleNamespace(name=name)
+                    for name in ("Scoped text", "Scoped audio", "Scoped image", "Scoped video")
+                ]
                 with (
                     patch("api.routes.webhook.waha.handles.utility.AgentRepository") as agent_repo,
                     patch("api.routes.webhook.waha.handles.utility.ModelConversationRepository") as model_repo,
@@ -24,7 +29,7 @@ class ModelCommandTests(unittest.IsolatedAsyncioTestCase):
 
                     await handle_model_command("remote", "message", object(), user_id=7, group_id=group_id)
 
-                self.assertEqual(resolve.await_count, 3)
+                self.assertEqual(resolve.await_count, 4)
                 for call, agent in zip(resolve.await_args_list, agents.values()):
                     self.assertEqual(call.args, (agent,))
                     self.assertEqual(call.kwargs, {"user_id": 7, "group_id": group_id})
@@ -40,12 +45,12 @@ class ModelCommandTests(unittest.IsolatedAsyncioTestCase):
             patch("api.routes.webhook.waha.handles.utility.ModelConversationRepository") as model_repo,
             patch("api.routes.webhook.waha.handles.utility.send_message", new_callable=AsyncMock) as send,
         ):
-            agent_repo.return_value.find_by_name = AsyncMock(side_effect=[None, SimpleNamespace(id=2), None])
+            agent_repo.return_value.find_by_name = AsyncMock(side_effect=[None, SimpleNamespace(id=2), None, None])
             resolve = model_repo.return_value.resolve_agent_model = AsyncMock(return_value=None)
             await handle_model_command("remote", "message", object(), user_id=7)
 
         resolve.assert_awaited_once()
-        self.assertEqual(send.await_args.args[1].count("Não configurado"), 3)
+        self.assertEqual(send.await_args.args[1].count("Não configurado"), 4)
 
 
 if __name__ == "__main__":

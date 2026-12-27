@@ -469,13 +469,14 @@ async def handle_model_command(
         "conversation-group" if group_id is not None else "conversation-dm",
         "audio-generation",
         "modify-image",
+        "video-generation",
     ):
         agent = await agent_repo.find_by_name(agent_name)
         models.append(
             await model_repo.resolve_agent_model(agent, user_id=user_id, group_id=group_id)
             if agent else None
         )
-    model, audio_model, image_model = models
+    model, audio_model, image_model, video_model = models
 
     formatted_text = (
         "🤖 *MODELOS EM USO*\n"
@@ -486,6 +487,8 @@ async def handle_model_command(
         f"└─ _{audio_model.name if audio_model else 'Não configurado'}_\n\n"
         f"🖼️ *Imagem*\n"
         f"└─ _{image_model.name if image_model else 'Não configurado'}_\n\n"
+        f"🎬 *Vídeo*\n"
+        f"└─ _{video_model.name if video_model else 'Não configurado'}_\n\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "_💡 Modelos dos agentes nesta conversa_"
     )
