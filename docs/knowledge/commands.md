@@ -64,7 +64,8 @@ Veja o tópico `audio`.
 - `!video <descrição> :duration 5 :quality 720 :audio t`: cria vídeo com opções.
   Duração padrão 5 segundos, máximo 10. Áudio desligado por padrão; qualidade
   padrão é a menor suportada pelo modelo (480/720/1080/2k/4k quando suportadas).
-  Mídia anexada/citada e fotos de mencionados podem fornecer referências.
+  Mídia anexada/citada, imagem ou vídeo marcado antes com `!tag` (para enviar
+  `!video` como texto) e fotos de mencionados podem fornecer referências.
 - `!philo :quote socrates`: compõe uma frase com imagem de filósofo. As opções
   do catálogo são socrates, platao, aristoteles, nietzsche e tales_mileto;
   omitir a opção permite seleção aleatória.

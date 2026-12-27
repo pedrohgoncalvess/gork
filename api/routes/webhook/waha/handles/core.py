@@ -26,7 +26,7 @@ COMMANDS = [
     ("!model", "Mostra o modelo sendo utilizado.", "search", []),
     ("!picture", "Envia a foto dos usuários mencionados", "image", []),
     ("!deactivate", "Deixa a foto em preto e branco com o rodapé Deactivated account. Responda a uma foto ou use !deactivate @usuário. Sem foto ou menção, usa uma foto aleatória.", "image", []),
-    ("!tag", "Marque um áudio para usar na sua próxima figurinha com :audio. Responda ao áudio com !tag.", "audio", []),
+    ("!tag", "Marque um áudio (para !sticker :audio) ou uma imagem/vídeo (para !video) para usar no próximo comando. Responda à mídia com !tag.", "audio", []),
     (
         "!sticker",
         "Cria uma figurinha a partir de mídia, texto citado ou link do YouTube (incluindo Shorts). Figurinhas feitas respondendo a uma mensagem de texto recebem o selo *GTS* (Gork Trust Seal) no canto inferior direito — uma pílula pequena semitransparente que comprova que a frase foi realmente enviada por aquela pessoa com a foto de perfil dela. _[Use | para separar as legendas de cima e de baixo]_",
@@ -72,7 +72,7 @@ COMMANDS = [
     ("!image", "Gera ou modifica uma imagem mencionada. _[Mencione alguém para adicionar a foto de perfil ao contexto de criação. Adicione @me na mensagem e sua foto vai ser mencionada no contexto.]_", "image", []),
     (
         "!video",
-        "Gera um vídeo de até 10 segundos. _[Mencione alguém ou use @me para adicionar fotos de referência.]_",
+        "Gera um vídeo de até 10 segundos. _[Cite uma mídia, marque uma imagem ou vídeo com !tag, ou mencione alguém/@me para adicionar referências.]_",
         "video",
         [
             (":duration", "Duração em segundos; padrão 5, máximo 10.", [("5", "Cinco segundos"), ("10", "Dez segundos")]),

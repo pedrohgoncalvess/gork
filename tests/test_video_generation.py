@@ -1,5 +1,6 @@
 import unittest
 import base64
+from contextlib import asynccontextmanager
 import json
 from io import BytesIO
 from types import SimpleNamespace
@@ -12,11 +13,14 @@ from agents.video_generation.agent import (
     _quoted_media_reference,
     _reference_images,
     _replace_user_references,
+    _tagged_media_reference,
+    handle_video_command,
     normalize_quality,
     resolve_video_options,
     video_submit_error_message,
 )
 from external.openrouter import OpenRouterVideoError, submit_video
+from services.media_tags import MediaTagBusy
 
 
 class VideoOptionsTests(unittest.TestCase):
@@ -194,6 +198,223 @@ class VideoReferenceUploadTests(unittest.IsolatedAsyncioTestCase):
             video_bytes,
             "quoted-video-reference.mp4",
             "video/mp4",
+        )
+
+    async def test_tagged_image_is_uploaded_as_image_reference(self):
+        buffer = BytesIO()
+        Image.new("RGB", (2, 2), "green").save(buffer, format="PNG")
+        tagged_message = SimpleNamespace(media_id=9, message_id="tagged-image")
+        media = SimpleNamespace(
+            type="image",
+            name="tagged.png",
+            bucket="whatsapp",
+            path="media/tagged.png",
+        )
+        message_repo = Mock(find_by_message_id=AsyncMock(return_value=tagged_message))
+        media_repo = Mock(find_by_id=AsyncMock(return_value=media))
+        s3_client = Mock(
+            connect=AsyncMock(),
+            get_image_base64=AsyncMock(
+                return_value=base64.b64encode(buffer.getvalue()).decode("ascii")
+            ),
+        )
+        upload = AsyncMock(return_value="https://d.tmpfile.link/tagged.png")
+
+        with (
+            patch("agents.video_generation.agent.MessageRepository", return_value=message_repo),
+            patch("agents.video_generation.agent.MediaRepository", return_value=media_repo),
+            patch("agents.video_generation.agent.S3Client", return_value=s3_client),
+            patch("agents.video_generation.agent.upload_temporary_file", new=upload),
+        ):
+            reference = await _tagged_media_reference("tagged-image", "image", Mock())
+
+        self.assertEqual(reference, ({
+            "type": "image_url",
+            "image_url": {"url": "https://d.tmpfile.link/tagged.png"},
+        }, "image"))
+        upload.assert_awaited_once_with(
+            buffer.getvalue(),
+            "tagged-video-reference.png",
+            "image/png",
+        )
+
+    async def test_tagged_video_falls_back_to_waha_download_when_not_in_db(self):
+        video_bytes = b"\x00\x00\x00\x18ftypmp42tagged"
+        message_repo = Mock(find_by_message_id=AsyncMock(return_value=None))
+        download = AsyncMock(return_value=(base64.b64encode(video_bytes).decode("ascii"), "clip.mp4"))
+        upload = AsyncMock(return_value="https://d.tmpfile.link/tagged.mp4")
+
+        with (
+            patch("agents.video_generation.agent.MessageRepository", return_value=message_repo),
+            patch("agents.video_generation.agent.download_media", new=download),
+            patch("agents.video_generation.agent.upload_temporary_file", new=upload),
+        ):
+            reference = await _tagged_media_reference("tagged-video", "video", Mock())
+
+        self.assertEqual(reference, ({
+            "type": "video_url",
+            "video_url": {"url": "https://d.tmpfile.link/tagged.mp4"},
+        }, "video"))
+        download.assert_awaited_once_with("tagged-video")
+        upload.assert_awaited_once_with(
+            video_bytes,
+            "tagged-video-reference.mp4",
+            "video/mp4",
+        )
+
+
+class VideoTaggedCommandTests(unittest.IsolatedAsyncioTestCase):
+    def _setup_agent_and_model(self):
+        agent = SimpleNamespace(id=1, prompt="Make a video.", metadata_={})
+        model = SimpleNamespace(
+            id=2,
+            openrouter_id="bytedance/seedance-2.0-mini",
+            metadata_={
+                "video": {
+                    "supported_durations": [5, 10],
+                    "supported_resolutions": ["480p", "720p"],
+                    "supported_aspect_ratios": ["16:9"],
+                    "generate_audio": True,
+                }
+            },
+        )
+        return agent, model
+
+    async def test_text_video_command_uses_and_consumes_tagged_media(self):
+        agent, model = self._setup_agent_and_model()
+        db_message = SimpleNamespace(
+            message_id="cmd-1",
+            content="!video animate this photo",
+            group_id=None,
+            quoted_message_id=None,
+        )
+        consumed = False
+
+        @asynccontextmanager
+        async def fake_tag(user_id, kinds, *, busy_message):
+            nonlocal consumed
+            self.assertEqual(user_id, 5)
+            self.assertEqual(tuple(kinds), ("image", "video"))
+            yield ("tagged-msg-1", "image")
+            consumed = True
+
+        tagged_ref = ({"type": "image_url", "image_url": {"url": "https://d.tmpfile.link/tagged.png"}}, "image")
+        submit = AsyncMock(return_value={"id": "job-1"})
+        send = AsyncMock()
+        finish = AsyncMock()
+
+        with (
+            patch("agents.video_generation.agent.AgentRepository") as agent_repo,
+            patch("agents.video_generation.agent.ModelConversationRepository") as model_repo,
+            patch("agents.video_generation.agent.get_mentions_from_content", new=AsyncMock(return_value=[])),
+            patch("agents.video_generation.agent.get_instance_number", new=AsyncMock(return_value="0")),
+            patch("agents.video_generation.agent.UserRepository") as user_repo,
+            patch("agents.video_generation.agent.pending_media_tag_any", side_effect=fake_tag),
+            patch("agents.video_generation.agent._tagged_media_reference", new=AsyncMock(return_value=tagged_ref)) as load_tag,
+            patch("agents.video_generation.agent.CommandRepository") as cmd_repo,
+            patch("agents.video_generation.agent.submit_video", new=submit),
+            patch("agents.video_generation.agent.send_message", new=send),
+            patch("agents.video_generation.agent._finish_video", new=finish),
+        ):
+            agent_repo.return_value.find_by_name = AsyncMock(return_value=agent)
+            model_repo.return_value.resolve_agent_model = AsyncMock(return_value=model)
+            user_repo.return_value.find_by_phone_or_id = AsyncMock(return_value=None)
+            cmd_repo.return_value.create_command = AsyncMock(return_value=SimpleNamespace(id=99))
+
+            await handle_video_command("chat", 5, db_message, Mock())
+
+        self.assertTrue(consumed)
+        load_tag.assert_awaited_once_with("tagged-msg-1", "image", unittest.mock.ANY)
+        payload = submit.await_args.args[0]
+        self.assertEqual(payload["input_references"], [tagged_ref[0]])
+        self.assertIn("Reference [1] is the image tagged by the user", payload["prompt"])
+        send.assert_awaited_once()
+
+    async def test_failed_video_submit_releases_tagged_media_without_consuming(self):
+        agent, model = self._setup_agent_and_model()
+        db_message = SimpleNamespace(
+            message_id="cmd-2",
+            content="!video animate this",
+            group_id=None,
+            quoted_message_id=None,
+        )
+        consumed = False
+        released = False
+
+        @asynccontextmanager
+        async def fake_tag(user_id, kinds, *, busy_message):
+            nonlocal consumed, released
+            try:
+                yield ("tagged-msg-2", "video")
+                consumed = True
+            finally:
+                released = True
+
+        tagged_ref = ({"type": "video_url", "video_url": {"url": "https://d.tmpfile.link/tagged.mp4"}}, "video")
+        send = AsyncMock()
+
+        with (
+            patch("agents.video_generation.agent.AgentRepository") as agent_repo,
+            patch("agents.video_generation.agent.ModelConversationRepository") as model_repo,
+            patch("agents.video_generation.agent.get_mentions_from_content", new=AsyncMock(return_value=[])),
+            patch("agents.video_generation.agent.get_instance_number", new=AsyncMock(return_value="0")),
+            patch("agents.video_generation.agent.UserRepository") as user_repo,
+            patch("agents.video_generation.agent.pending_media_tag_any", side_effect=fake_tag),
+            patch("agents.video_generation.agent._tagged_media_reference", new=AsyncMock(return_value=tagged_ref)),
+            patch("agents.video_generation.agent.CommandRepository") as cmd_repo,
+            patch("agents.video_generation.agent.submit_video", new=AsyncMock(side_effect=OpenRouterVideoError(429, "rate limited"))),
+            patch("agents.video_generation.agent.send_message", new=send),
+            patch("agents.video_generation.agent.logger.error", new=AsyncMock()),
+        ):
+            agent_repo.return_value.find_by_name = AsyncMock(return_value=agent)
+            model_repo.return_value.resolve_agent_model = AsyncMock(return_value=model)
+            user_repo.return_value.find_by_phone_or_id = AsyncMock(return_value=None)
+            cmd_repo.return_value.create_command = AsyncMock(return_value=SimpleNamespace(id=100))
+
+            await handle_video_command("chat", 5, db_message, Mock())
+
+        self.assertTrue(released)
+        self.assertFalse(consumed)
+        self.assertIn("Aguarde", send.await_args.args[1])
+
+    async def test_busy_tagged_media_reports_error_without_submitting(self):
+        agent, model = self._setup_agent_and_model()
+        db_message = SimpleNamespace(
+            message_id="cmd-3",
+            content="!video animate this",
+            group_id=None,
+            quoted_message_id=None,
+        )
+
+        @asynccontextmanager
+        async def busy_tag(user_id, kinds, *, busy_message):
+            raise MediaTagBusy(busy_message)
+            yield  # pragma: no cover
+
+        send = AsyncMock()
+        submit = AsyncMock()
+
+        with (
+            patch("agents.video_generation.agent.AgentRepository") as agent_repo,
+            patch("agents.video_generation.agent.ModelConversationRepository") as model_repo,
+            patch("agents.video_generation.agent.get_mentions_from_content", new=AsyncMock(return_value=[])),
+            patch("agents.video_generation.agent.get_instance_number", new=AsyncMock(return_value="0")),
+            patch("agents.video_generation.agent.UserRepository") as user_repo,
+            patch("agents.video_generation.agent.pending_media_tag_any", side_effect=busy_tag),
+            patch("agents.video_generation.agent.submit_video", new=submit),
+            patch("agents.video_generation.agent.send_message", new=send),
+        ):
+            agent_repo.return_value.find_by_name = AsyncMock(return_value=agent)
+            model_repo.return_value.resolve_agent_model = AsyncMock(return_value=model)
+            user_repo.return_value.find_by_phone_or_id = AsyncMock(return_value=None)
+
+            await handle_video_command("chat", 5, db_message, Mock())
+
+        submit.assert_not_awaited()
+        send.assert_awaited_once_with(
+            "chat",
+            "Sua mídia marcada já está sendo usada em outro vídeo.",
+            "cmd-3",
         )
 
 

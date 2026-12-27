@@ -158,10 +158,14 @@ need FFmpeg. These are image/video dependencies, independent of speech services.
 !video animate this scene :duration 10 :audio t
 ```
 
-Attach or quote media and mention people to provide references. Default duration
-is 5 seconds, with a 10-second maximum. Quality defaults to the lowest supported
-by the selected model; audio is off unless requested. Capabilities differ by
-model, so not every combination of quality, duration, audio, and references works.
+Attach or quote media, tag an image or video beforehand with `!tag` (so you can
+send `!video` as plain text), and mention people to provide references. Tagged
+images and videos follow the same per-user latest-tag behavior as `!tag` for
+sound stickers: the tag is consumed once video submission succeeds and released
+for retry if submission fails. Default duration is 5 seconds, with a 10-second
+maximum. Quality defaults to the lowest supported by the selected model; audio
+is off unless requested. Capabilities differ by model, so not every combination
+of quality, duration, audio, and references works.
 
 Gork submits a background job, polls it, downloads the result, and sends the
 finished video. It reports unsupported options or provider failures in chat.

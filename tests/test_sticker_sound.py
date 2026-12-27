@@ -26,7 +26,7 @@ from api.routes.webhook.waha.handles.image.sticker_sound import (
 )
 from api.routes.webhook.waha.handles.media_tag import handle_tag_command
 from external.waha.sound_sticker import send_sound_sticker
-from services.media_tags import MediaTagBusy, mark_media, pending_media_tag
+from services.media_tags import MediaTagBusy, mark_media, pending_media_tag, pending_media_tag_any
 from services.params import parse_params
 
 
@@ -187,19 +187,73 @@ class SoundStickerCommandTests(unittest.IsolatedAsyncioTestCase):
 
 
 class MediaTagTests(unittest.IsolatedAsyncioTestCase):
-    async def test_tag_accepts_quoted_or_attached_audio_and_rejects_other_media(self):
+    async def test_tag_accepts_audio_image_and_video_and_rejects_other_media(self):
         root = "api.routes.webhook.waha.handles.media_tag"
         message = SimpleNamespace(user_id=7, message_id="command", created_at=datetime(2026, 11, 25))
         with patch(root + ".mark_media", AsyncMock()) as mark, patch(root + ".send_message", AsyncMock()) as send:
-            await handle_tag_command("chat", message, {"image_quote": "picture"})
+            await handle_tag_command("chat", message, {"sticker_quote": "sticker"})
             mark.assert_not_awaited()
-            await handle_tag_command("chat", message, {"audio_quote": "quoted"})
-            mark.assert_awaited_with(7, "audio", "quoted", "command", message.created_at)
+            await handle_tag_command("chat", message, {"audio_quote": "quoted-audio"})
+            mark.assert_awaited_with(7, "audio", "quoted-audio", "command", message.created_at)
             send.assert_awaited_with("chat", "Áudio marcado.", "command")
-            await handle_tag_command("chat", message, {"audio_message": "attached", "audio_quote": "quoted"})
-            mark.assert_awaited_with(7, "audio", "attached", "command", message.created_at)
+            await handle_tag_command("chat", message, {"audio_message": "attached-audio", "audio_quote": "quoted-audio"})
+            mark.assert_awaited_with(7, "audio", "attached-audio", "command", message.created_at)
+            await handle_tag_command("chat", message, {"image_quote": "quoted-image"})
+            mark.assert_awaited_with(7, "image", "quoted-image", "command", message.created_at)
+            send.assert_awaited_with("chat", "Imagem marcada.", "command")
+            await handle_tag_command("chat", message, {"image_message": "attached-image", "image_quote": "quoted-image"})
+            mark.assert_awaited_with(7, "image", "attached-image", "command", message.created_at)
+            await handle_tag_command("chat", message, {"video_quote": "quoted-video"})
+            mark.assert_awaited_with(7, "video", "quoted-video", "command", message.created_at)
+            send.assert_awaited_with("chat", "Vídeo marcado.", "command")
+            await handle_tag_command("chat", message, {"video_message": "attached-video", "video_quote": "quoted-video"})
+            mark.assert_awaited_with(7, "video", "attached-video", "command", message.created_at)
         self.assertEqual(get_explicit_command_feature("!TAG"), "tag")
         self.assertIsNone(get_explicit_command_feature("!tagged"))
+
+    async def test_tag_any_database_scope_latest_and_consumption(self):
+        db = MagicMock()
+        result = MagicMock()
+        db.execute = AsyncMock(return_value=result)
+        factory = MagicMock()
+
+        @asynccontextmanager
+        async def transaction():
+            yield db
+
+        factory.begin = transaction
+        with patch("services.media_tags.get_session_factory", return_value=factory):
+            result.mappings.return_value.first.return_value = {
+                "id": 9, "kind": "video", "consumed_at": None, "source_message_id": "newest-video",
+            }
+            async with pending_media_tag_any(5, ("image", "video")) as tag:
+                self.assertEqual(tag, ("newest-video", "video"))
+            query, owner = db.execute.await_args_list[-2].args
+            self.assertIn("WHERE user_id = :user AND kind = ANY(:kinds)", str(query))
+            self.assertIn("ORDER BY marked_at DESC, id DESC LIMIT 1", str(query))
+            self.assertEqual(owner["user"], 5)
+            self.assertEqual(owner["kinds"], ["image", "video"])
+            self.assertTrue(db.execute.await_args.args[1]["consumed"])
+
+            with self.assertRaisesRegex(RuntimeError, "submit failed"):
+                async with pending_media_tag_any(5, ("image", "video")):
+                    raise RuntimeError("submit failed")
+            self.assertFalse(db.execute.await_args.args[1]["consumed"])
+
+            result.mappings.return_value.first.return_value = {
+                "id": 9, "kind": "video", "consumed_at": datetime.now(), "source_message_id": None,
+            }
+            async with pending_media_tag_any(5, ("image", "video")) as tag:
+                self.assertIsNone(tag)
+
+            result.mappings.return_value.first.return_value = {
+                "id": 9, "kind": "image", "consumed_at": None, "source_message_id": None,
+            }
+            with self.assertRaisesRegex(MediaTagBusy, "outro vídeo"):
+                async with pending_media_tag_any(
+                    5, ("image", "video"), busy_message="Sua mídia marcada já está sendo usada em outro vídeo.",
+                ):
+                    self.fail("The same tag cannot be used concurrently")
 
     async def test_tag_database_scope_latest_and_consumption(self):
         db = MagicMock()
