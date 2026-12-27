@@ -139,13 +139,11 @@ jobs:
           docker push "$repository-waha:$RELEASE_TAG"
 
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [python, javascript]
+    # With a release tag the jobs above test the tag, while Dokploy would deploy main.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.target.outputs.release_tag == ''
+    needs: [target, python, javascript, waha]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    concurrency:
-      group: deploy-production
-      cancel-in-progress: true
     steps:
       - name: Queue the Dokploy deploy
         env:
@@ -160,7 +158,7 @@ jobs:
           # Dokploy clones the tip of main, not this commit, so deploying after main moved would ship untested code.
           head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           if [[ "$head" != "$GITHUB_SHA" ]]; then
-            echo "::notice::main moved to $head; its own run deploys it."
+            echo "::notice::Skipping the deploy: main moved to $head."
             exit 0
           fi
           # Dokploy's git-provider webhook reads the branch from a GitHub-style push payload.
