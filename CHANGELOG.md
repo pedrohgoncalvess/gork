@@ -2,6 +2,12 @@
 
 Este documento reúne as notas de cada versão do Gork. O formato está no [guia de versões](docs/releases.md).
 
+## [0.6.2] - 2026-12-27
+
+### Corrigido
+
+- Imagens de referência enviadas na geração de vídeo (`!video`, citações, `!tag`, menções e encadeamento) com largura ou altura abaixo de 320px agora recebem upscale proporcional automático para evitar recusas de resolução mínima nos provedores (como o Alibaba Wan 3.0).
+
 ## [0.6.1] - 2026-12-27
 
 ### Corrigido

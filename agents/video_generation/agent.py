@@ -42,6 +42,7 @@ DEFAULT_DURATION = 5
 MAX_DURATION = 10
 MAX_VIDEO_BYTES = 100 * 1024 * 1024
 MAX_REFERENCE_BYTES = 95 * 1024 * 1024
+MIN_REFERENCE_IMAGE_DIMENSION = 320
 QUALITY_ORDER = ("480p", "720p", "1080p", "2K", "4K")
 _VIDEO_TASKS: set[asyncio.Task] = set()
 
@@ -217,6 +218,50 @@ def _replace_user_references(text: str, users: list, me_user=None) -> str:
     )
 
 
+def _prepare_reference_image(
+    image_bytes: bytes,
+    *,
+    error_message: str,
+    allow_gif: bool = False,
+) -> tuple[bytes, str, str]:
+    try:
+        with Image.open(BytesIO(image_bytes)) as image:
+            image_format = str(image.format or "JPEG").upper()
+            width, height = image.size
+            if width <= 0 or height <= 0:
+                raise ValueError("Invalid image dimensions")
+            if min(width, height) < MIN_REFERENCE_IMAGE_DIMENSION:
+                scale = MIN_REFERENCE_IMAGE_DIMENSION / min(width, height)
+                new_size = (
+                    max(MIN_REFERENCE_IMAGE_DIMENSION, round(width * scale)),
+                    max(MIN_REFERENCE_IMAGE_DIMENSION, round(height * scale)),
+                )
+                resized = image.resize(new_size, Image.Resampling.LANCZOS)
+                save_format = {
+                    "PNG": "PNG",
+                    "WEBP": "WEBP",
+                    "GIF": "PNG",
+                }.get(image_format, "JPEG")
+                if save_format == "JPEG" and resized.mode not in ("RGB", "L"):
+                    resized = resized.convert("RGB")
+                output = BytesIO()
+                save_kwargs = {"quality": 95} if save_format == "JPEG" else {}
+                resized.save(output, format=save_format, **save_kwargs)
+                image_bytes = output.getvalue()
+                image_format = save_format
+    except Exception as error:
+        raise VideoRequestError(error_message) from error
+
+    format_map = {
+        "PNG": ("png", "image/png"),
+        "WEBP": ("webp", "image/webp"),
+    }
+    if allow_gif:
+        format_map["GIF"] = ("gif", "image/gif")
+    extension, mime_type = format_map.get(image_format, ("jpg", "image/jpeg"))
+    return image_bytes, extension, mime_type
+
+
 async def _reference_images(users: list) -> list[dict]:
     missing = [user.name or "Usuário" for user in users if not user.profile_pic_path]
     if missing:
@@ -234,18 +279,11 @@ async def _reference_images(users: list) -> list[dict]:
         if not image_base64:
             raise VideoRequestError(f"Não consegui carregar a foto de {user.name or 'Usuário'}.")
         image_bytes = base64.b64decode(image_base64)
-        try:
-            with Image.open(BytesIO(image_bytes)) as image:
-                image_format = str(image.format or "JPEG").upper()
-        except Exception as error:
-            raise VideoRequestError(
-                f"A foto de {user.name or 'Usuário'} não é uma imagem válida."
-            ) from error
-        extension, mime_type = {
-            "PNG": ("png", "image/png"),
-            "WEBP": ("webp", "image/webp"),
-            "GIF": ("gif", "image/gif"),
-        }.get(image_format, ("jpg", "image/jpeg"))
+        image_bytes, extension, mime_type = _prepare_reference_image(
+            image_bytes,
+            error_message=f"A foto de {user.name or 'Usuário'} não é uma imagem válida.",
+            allow_gif=True,
+        )
         image_url = await upload_temporary_file(
             image_bytes,
             f"video-reference-{index}.{extension}",
@@ -288,15 +326,10 @@ async def _upload_media_reference(
         raise VideoRequestError(f"A mídia {label} está vazia ou ultrapassa 95 MB.")
 
     if kind == "image":
-        try:
-            with Image.open(BytesIO(media_bytes)) as image:
-                image_format = str(image.format or "JPEG").upper()
-        except Exception as error:
-            raise VideoRequestError(f"A imagem {label} está corrompida.") from error
-        extension, mime_type = {
-            "PNG": ("png", "image/png"),
-            "WEBP": ("webp", "image/webp"),
-        }.get(image_format, ("jpg", "image/jpeg"))
+        media_bytes, extension, mime_type = _prepare_reference_image(
+            media_bytes,
+            error_message=f"A imagem {label} está corrompida.",
+        )
         reference_type = "image_url"
     else:
         lower_name = filename.lower()
@@ -407,15 +440,10 @@ async def _tagged_media_reference(
 async def _image_bytes_reference(media_bytes: bytes) -> dict:
     if not media_bytes or len(media_bytes) > MAX_REFERENCE_BYTES:
         raise VideoRequestError("A imagem de referência está vazia ou ultrapassa 95 MB.")
-    try:
-        with Image.open(BytesIO(media_bytes)) as image:
-            image_format = str(image.format or "JPEG").upper()
-    except Exception as error:
-        raise VideoRequestError("A imagem de referência está corrompida.") from error
-    extension, mime_type = {
-        "PNG": ("png", "image/png"),
-        "WEBP": ("webp", "image/webp"),
-    }.get(image_format, ("jpg", "image/jpeg"))
+    media_bytes, extension, mime_type = _prepare_reference_image(
+        media_bytes,
+        error_message="A imagem de referência está corrompida.",
+    )
     media_url = await upload_temporary_file(
         media_bytes,
         f"chained-video-reference.{extension}",
