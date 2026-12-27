@@ -2,6 +2,16 @@
 
 Este documento reúne as notas de cada versão do Gork. O formato está no [guia de versões](docs/releases.md).
 
+## [0.7.0] - 2026-12-27
+
+### Adicionado
+
+- Nova opção **Responder citações de mídia** (`reply_to_media_quote`, desativada por padrão) configurável por grupo e por contato no painel administrativo (**Acessos → Grupos** e **Acessos → Usuários**, no botão **Gerenciar**). Quando desativada, o Gork não responde a mensagens comuns que citam mídias enviadas por ele (imagem, vídeo, figurinha, áudio ou documento), mas continua executando normalmente comandos que atuam sobre a mídia citada (`!sticker`, `!image`, `!video`, `!describe`, `!deactivate`, `!tag`, `!transcribe` e `!favorite`) ou menções diretas em grupos. Requer a migração `20261227_01_ReplyToMediaQuote`.
+
+### Corrigido
+
+- Comandos explícitos avulsos enviados em grupos (como `!video`, `!sticker` ou `!resume`) sem mencionar o Gork ou responder a uma mensagem dele não são mais executados automaticamente.
+
 ## [0.6.2] - 2026-12-27
 
 ### Corrigido
