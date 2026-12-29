@@ -866,12 +866,13 @@ async def handle_list_images_command(
 async def handle_picture_command(
     remote_id: str,
     mentions: List[User],
+    db: Optional[AsyncSession] = None,
 ):
+    pictures_for_send = await get_pictures(mentions, db=db) if mentions else []
 
-    if len(mentions) == 0:
+    if not pictures_for_send:
         await send_message(remote_id, "Ninguém foi mencionado.")
-
-    pictures_for_send = await get_pictures(mentions)
+        return
 
     for type_, picture in pictures_for_send:
         if type_:
