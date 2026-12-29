@@ -18,6 +18,9 @@ from api.routes.webhook.waha.handles.image import handle_sticker_command
 from api.routes.webhook.waha.handles.image.sticker_animated import animated_sticker_from_bytes
 from api.routes.webhook.waha.handles.image.sticker_sound import (
     StickerAudioUnavailable,
+    _atempo_filter,
+    _audio_speed,
+    _prepare_sticker_audio,
     _sound_duration_limit,
     _webp_duration,
     deliver_sound_sticker,
@@ -91,6 +94,45 @@ class StickerCutTests(unittest.TestCase):
         self.assertAlmostEqual(limit, 1.25, places=2)
         _, duration = extract_sticker_audio(raw, "1-", limit)
         self.assertAlmostEqual(duration, 1.25, places=2)
+        faster_limit = _sound_duration_limit(make_webp(), raw, "0.75-", speed=2.0)
+        self.assertAlmostEqual(faster_limit, 0.625, places=2)
+
+    def test_audio_speed_and_atempo_filter_chaining(self):
+        self.assertIsNone(_atempo_filter(1.0))
+        self.assertEqual(_atempo_filter(2.0), "atempo=2")
+        self.assertEqual(_atempo_filter(3.0), "atempo=2.0,atempo=1.5")
+        self.assertEqual(_atempo_filter(4.0), "atempo=2.0,atempo=2")
+        self.assertEqual(_atempo_filter(0.5), "atempo=0.5")
+        self.assertEqual(_atempo_filter(0.25), "atempo=0.5,atempo=0.5")
+        self.assertEqual(_atempo_filter(0.1), "atempo=0.5,atempo=0.5,atempo=0.5,atempo=0.8")
+        self.assertEqual(_audio_speed({"speed": 2}), 2.0)
+        self.assertEqual(_audio_speed({"speed": "0.5"}), 0.5)
+        self.assertEqual(_audio_speed({"speed": 0.01}), 0.1)
+        self.assertEqual(_audio_speed({"speed": True}), 1.0)
+        self.assertEqual(_audio_speed({"speed": "invalid"}), 1.0)
+        self.assertEqual(_audio_speed({"speed": 2, "effect": "rotation"}), 1.0)
+        self.assertEqual(_audio_speed({"speed": 3, "effect": "explosion"}), 1.0)
+        self.assertEqual(_audio_speed({"speed": 2, "effect": "swirl"}), 2.0)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required for audio encoding")
+    def test_extract_audio_scales_speed_with_atempo(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clip = Path(directory) / "source.wav"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                 "sine=frequency=500:sample_rate=48000:duration=2", str(clip)],
+                check=True, capture_output=True,
+            )
+            raw = clip.read_bytes()
+        opus, duration = extract_sticker_audio(raw, None, 7, speed=2.0)
+        self.assertTrue(opus.startswith(b"OggS"))
+        self.assertAlmostEqual(duration, 1.0, delta=0.05)
+        _, duration = extract_sticker_audio(raw, None, 7, speed=4.0)
+        self.assertAlmostEqual(duration, 0.5, delta=0.05)
+        _, duration = extract_sticker_audio(raw, None, 7, speed=0.5)
+        self.assertAlmostEqual(duration, 4.0, delta=0.05)
+        _, duration = extract_sticker_audio(raw, None, 7, speed=0.25)
+        self.assertAlmostEqual(duration, 7.0, delta=0.05)
 
 
 class SoundStickerCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -111,6 +153,24 @@ class SoundStickerCommandTests(unittest.IsolatedAsyncioTestCase):
         opus, seconds = extract_sticker_audio(video, "0-", duration)
         self.assertTrue(opus.startswith(b"OggS"))
         self.assertAlmostEqual(seconds, duration, places=2)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required for video encoding")
+    async def test_render_video_and_audio_accelerate_together_with_speed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clip = Path(directory) / "source.mp4"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=20:d=4",
+                 "-f", "lavfi", "-i", "sine=duration=4", "-c:v", "mpeg4", "-c:a", "aac", str(clip)],
+                check=True, capture_output=True,
+            )
+            video = clip.read_bytes()
+        webp = await animated_sticker_from_bytes(video, cut_spec="0-", speed=2.0, return_webp=True)
+        visual_duration = _webp_duration(webp)
+        self.assertIsNotNone(visual_duration)
+        self.assertAlmostEqual(visual_duration, 2.0, delta=0.25)
+        opus, audio_duration = _prepare_sticker_audio(video, webp, video, {"speed": 2.0})
+        self.assertTrue(opus.startswith(b"OggS"))
+        self.assertAlmostEqual(audio_duration, visual_duration, delta=0.1)
 
     async def test_transport_preserves_static_webp_and_audio_metadata(self):
         root = "external.waha.sound_sticker"
@@ -182,8 +242,18 @@ class SoundStickerCommandTests(unittest.IsolatedAsyncioTestCase):
                     "chat", message, MagicMock(), sticker, video,
                     {"cut": "1-", "cut-audio": "2-"}, loader,
                 )
-                extract.assert_called_with(b"tagged-audio", "2-", duration)
+                extract.assert_called_with(b"tagged-audio", "2-", duration, speed=1.0)
                 send.assert_awaited_with("12345@lid", sticker, b"opus", 1.5)
+            await deliver_sound_sticker(
+                "chat", message, MagicMock(), image, None,
+                {"speed": 2.5}, loader,
+            )
+            extract.assert_called_with(b"tagged-audio", None, 7, speed=2.5)
+            await deliver_sound_sticker(
+                "chat", message, MagicMock(), image, None,
+                {"speed": 2.5, "effect": "rotation"}, loader,
+            )
+            extract.assert_called_with(b"tagged-audio", None, 7, speed=1.0)
 
 
 class MediaTagTests(unittest.IsolatedAsyncioTestCase):

@@ -2,6 +2,16 @@
 
 Este documento reúne as notas de cada versão do Gork. O formato está no [guia de versões](docs/releases.md).
 
+## [0.8.0] - 2026-12-29
+
+### Adicionado
+
+- Figurinhas com áudio (`!sticker` com vídeo ou áudio marcado por `!tag`) agora ajustam a velocidade do áudio junto do parâmetro `:speed` (usando encadeamento de filtros `atempo` no FFmpeg), mantendo a velocidade original do áudio em efeitos puramente visuais como `rotation` e `explosion`.
+
+### Corrigido
+
+- O comando `!picture` passa a ignorar menções ao próprio Gork (por ID, telefone com ou sem o nono dígito brasileiro e LID), enviando apenas a foto dos demais usuários mencionados ou informando que ninguém foi mencionado quando só o Gork é citado.
+
 ## [0.7.0] - 2026-12-27
 
 ### Adicionado

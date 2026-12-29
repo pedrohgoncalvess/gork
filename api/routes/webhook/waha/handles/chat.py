@@ -825,7 +825,7 @@ async def _dispatch_action(
             if user_obj:
                 resolved_mentions.append(user_obj)
 
-        await handle_picture_command(remote_id=remote_id, mentions=resolved_mentions)
+        await handle_picture_command(remote_id=remote_id, mentions=resolved_mentions, db=db)
         return True
 
     elif action_type == "image":

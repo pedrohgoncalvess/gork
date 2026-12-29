@@ -197,7 +197,7 @@ async def process_explicit_commands(
 
     if command == "picture":
         mentions = await get_mentions_from_content(db_message, db)
-        await handle_picture_command(remote_id, mentions)
+        await handle_picture_command(remote_id, mentions, db=db)
         return
 
     if command == "favorite":
