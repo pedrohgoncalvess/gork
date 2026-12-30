@@ -87,6 +87,10 @@ async def process_explicit_commands(
         context: dict[str, str],
         db_message: Message,
 ):
+    quoted_text = context.get("text_quote", ("",))[0]
+    # The first link wins, so a link in the command takes priority over the quoted one.
+    link_text = f"{conversation} {quoted_text}"
+
     if command == "ban":
         from services.group_ban import handle_ban_command
         await handle_ban_command(remote_id, conversation, message_id, body)
@@ -160,12 +164,19 @@ async def process_explicit_commands(
             user_id=user.id,
             db_message=db_message,
             db=db,
+            action_params=(
+                {"prompt": clean_text(quoted_text)}
+                if clean_text(conversation).lower() in ("", "@me") else None
+            ),
         )
         return
 
     if command == "remember":
+        reminder_text = clean_text(conversation)
+        if quoted_text:
+            reminder_text += f"\nMensagem quotada: {quoted_text}"
         await handle_remember_command(
-            scheduler, remote_id, message_id, user.id, clean_text(conversation), group_id
+            scheduler, remote_id, message_id, user.id, reminder_text, group_id
         )
         return
 
@@ -213,15 +224,15 @@ async def process_explicit_commands(
         return
 
     if command == "twitter":
-        await handle_twitter_command(remote_id, conversation, message_id)
+        await handle_twitter_command(remote_id, link_text, message_id)
         return
 
     if command == "instagram":
-        await handle_instagram_command(remote_id, conversation, message_id)
+        await handle_instagram_command(remote_id, link_text, message_id)
         return
 
     if command == "youtube":
-        await handle_youtube_command(remote_id, conversation, message_id)
+        await handle_youtube_command(remote_id, link_text, message_id)
         return
 
     if command == "philo":
