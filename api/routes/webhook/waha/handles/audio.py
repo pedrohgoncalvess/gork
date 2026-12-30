@@ -34,7 +34,7 @@ async def handle_audio_command(
     # Reuse permissions, delivery and synthesis-error handling.
     from api.routes.webhook.waha.handles.chat import _dispatch_action
 
-    text = clean_audio_text(conversation)
+    text = clean_audio_text(conversation) or clean_audio_text(context.get("text_quote", ("",))[0])
     if not text:
         await send_message(
             remote_id, "Informe o texto para gerar o áudio. Ex: !audio Olá, tudo bem?",
