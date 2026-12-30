@@ -10,6 +10,7 @@ from api.routes.webhook.waha.handles.social import (
     download_twitter_media,
     handle_twitter_command,
 )
+from api.routes.webhook.waha.processors.common import process_explicit_commands
 
 
 PHOTO_STATUS = {
@@ -260,6 +261,32 @@ class TwitterCommandTests(unittest.IsolatedAsyncioTestCase):
             )
 
         send_image.assert_awaited_once()
+
+    async def test_twitter_command_falls_back_to_quoted_link(self):
+        own, quoted = "https://x.com/usuario/status/12345", "https://x.com/outro/status/67890"
+        for conversation, context, expected in (
+            ("@Gork !twitter", {"text_quote": (f"{quoted}?s=20", "quoted-id")}, quoted),
+            (f"!twitter {own}", {"text_quote": (quoted, "quoted-id")}, own),
+            ("!twitter", {"text_quote": ("sem link", "quoted-id")}, None),
+            ("!twitter", {}, None),
+        ):
+            with (
+                self.subTest(conversation=conversation, context=context),
+                patch("api.routes.webhook.waha.handles.social.download_twitter_media",
+                      new=AsyncMock(return_value=TwitterMediaDownloadResult(b"video", "video", None))) as download,
+                patch("api.routes.webhook.waha.handles.social.send_video", new=AsyncMock()) as send_video,
+                patch("api.routes.webhook.waha.handles.social.send_message", new=AsyncMock()) as send_message,
+            ):
+                await process_explicit_commands(
+                    "twitter", conversation, "group-id", "message-id",
+                    None, {}, None, None, None, context, None,
+                )
+                if expected:
+                    download.assert_awaited_once_with(expected)
+                    send_video.assert_awaited_once()
+                else:
+                    download.assert_not_awaited()
+                    self.assertIn("Envie um link válido", send_message.await_args.args[1])
 
     async def test_rejected_tweet_sends_load_error(self):
         with (

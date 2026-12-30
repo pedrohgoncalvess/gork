@@ -213,7 +213,9 @@ async def process_explicit_commands(
         return
 
     if command == "twitter":
-        await handle_twitter_command(remote_id, conversation, message_id)
+        quoted_text = context.get("text_quote", ("",))[0]
+        # The first link wins, so a link in the command takes priority over the quoted one.
+        await handle_twitter_command(remote_id, f"{conversation} {quoted_text}", message_id)
         return
 
     if command == "instagram":
